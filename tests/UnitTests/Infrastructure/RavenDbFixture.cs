@@ -19,14 +19,14 @@ public class RavenDbFixture : BaseTestClusterFixture
 
     public static Uri ServerUrl { get; }
 
-    public override Task InitializeAsync()
+    public override ValueTask InitializeAsync()
     {
         TestDatabaseName = Guid.NewGuid().ToString();
         DocumentStore = EmbeddedServer.Instance.GetDocumentStore(TestDatabaseName);
         return base.InitializeAsync();
     }
 
-    public override Task DisposeAsync()
+    public override ValueTask DisposeAsync()
     {
         try
         {
@@ -36,7 +36,7 @@ public class RavenDbFixture : BaseTestClusterFixture
         }
         catch
         {
-            return Task.CompletedTask;
+            return ValueTask.CompletedTask;
         }
     }
 }
