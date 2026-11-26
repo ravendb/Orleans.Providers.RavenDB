@@ -15,7 +15,6 @@
   <ItemGroup>
     <PackageReference Include="Aspire.Seq" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
-    <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.Orleans.Client" />
 	  <PackageReference Include="Serilog" />
 	  <PackageReference Include="Serilog.Sinks.Seq" />
