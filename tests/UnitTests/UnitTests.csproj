@@ -28,7 +28,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<ProjectReference Include="..\..\libs\orleans\test\TesterInternal\TesterInternal.csproj" />
+		<ProjectReference Include="..\..\libs\orleans\test\Orleans.Runtime.Internal.Tests\Orleans.Runtime.Internal.Tests.csproj" />
 		<ProjectReference Include="..\..\src\Orleans.Providers.RavenDB\Orleans.Providers.RavenDB.csproj" />
 	</ItemGroup>
 
