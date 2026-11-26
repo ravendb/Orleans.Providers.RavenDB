@@ -8,7 +8,6 @@ using UnitTests;
 using UnitTests.Infrastructure;
 using UnitTests.RemindersTest;
 using Xunit;
-using Xunit.Abstractions;
 
 [TestCategory("Reminders")]
 public class RavenDbReminderTableTests : ReminderTableTestsBase, IClassFixture<RavenDbFixture>
