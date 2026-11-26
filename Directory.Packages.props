@@ -43,7 +43,7 @@
     <PackageVersion Include="Spectre.Console.ImageSharp" Version="0.48.0" />
 
     <PackageVersion Include="RavenDB.Client" Version="6.2.0" />
-    <PackageVersion Include="RavenDB.Embedded" Version="7.0.0" />
+    <PackageVersion Include="RavenDB.Embedded" Version="7.2.8" />
 
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3" />
 
