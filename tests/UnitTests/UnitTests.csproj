@@ -21,6 +21,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<ProjectReference Include="..\..\libs\orleans\src\Orleans.Clustering.TestKit\Orleans.Clustering.TestKit.csproj" />
 		<ProjectReference Include="..\..\libs\orleans\test\Orleans.Runtime.Internal.Tests\Orleans.Runtime.Internal.Tests.csproj" />
 		<ProjectReference Include="..\..\src\Orleans.Providers.RavenDB\Orleans.Providers.RavenDB.csproj" />
 	</ItemGroup>
