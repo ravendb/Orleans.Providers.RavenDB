@@ -1,12 +1,16 @@
 ﻿using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Orleans;
+using Orleans.Clustering.TestKit;
+using Orleans.Configuration;
 using Orleans.Messaging;
 using Orleans.Providers.RavenDb.Configuration;
 using Orleans.Providers.RavenDb.Membership;
+using Raven.Client.Documents;
 using TestExtensions;
 using UnitTests;
 using UnitTests.Infrastructure;
@@ -18,10 +22,13 @@ public class RavenDbMembershipTableTests : MembershipTableTestsBase, IClassFixtu
 {
     private static string MembershipTableTestsDatabase = "OrleansMembershipTableTests-" + Guid.NewGuid();
     private RavenDbMembershipTable _membershipTable;
+    private readonly RavenDbFixture _ravenDbFixture;
+    private readonly ConcurrentDictionary<string, string> _conformanceServiceIds = new();
 
     public RavenDbMembershipTableTests(ConnectionStringFixture fixture, RavenDbFixture ravenDbFixture, TestEnvironmentFixture clusterFixture)
         : base(fixture, clusterFixture, new LoggerFilterOptions())
     {
+        _ravenDbFixture = ravenDbFixture;
     }
 
     protected override IGatewayListProvider CreateGatewayListProvider(ILogger logger)
@@ -41,6 +48,44 @@ public class RavenDbMembershipTableTests : MembershipTableTestsBase, IClassFixtu
 
         _membershipTable = new RavenDbMembershipTable(MembershipOptions, NullLogger<RavenDbMembershipTable>.Instance);
         return _membershipTable;
+    }
+
+    // The conformance suite creates many tables, one per scenario cluster, so they share the fixture's document store.
+    protected override IMembershipTable CreateMembershipTable(ILogger logger, IOptions<ClusterOptions> clusterOptions)
+    {
+        _conformanceServiceIds[clusterOptions.Value.ClusterId] = clusterOptions.Value.ServiceId;
+
+        var options = new RavenDbMembershipOptions
+        {
+            DocumentStore = _ravenDbFixture.DocumentStore,
+            DatabaseName = _ravenDbFixture.TestDatabaseName,
+            ServiceId = clusterOptions.Value.ServiceId,
+            ClusterId = clusterOptions.Value.ClusterId,
+            WaitForIndexesAfterSaveChanges = true
+        };
+
+        return new RavenDbMembershipTable(options, NullLogger<RavenDbMembershipTable>.Instance);
+    }
+
+    protected override MembershipTableTestFixture CreateConformanceFixture()
+        => CreateConformanceFixture(IsConformanceClusterDeletedAsync);
+
+    // Reads RavenDB directly, not through the provider: the cluster is deleted when neither its table version
+    // document nor any of its membership entries exist.
+    private async ValueTask<bool> IsConformanceClusterDeletedAsync(string clusterId, CancellationToken cancellationToken)
+    {
+        var serviceId = _conformanceServiceIds[clusterId];
+        using var session = _ravenDbFixture.DocumentStore.OpenAsyncSession();
+
+        if (await session.Advanced.ExistsAsync($"TableVersion/{serviceId}/{clusterId}", cancellationToken))
+            return false;
+
+        var hasEntries = await session.Query<MembershipEntryDocument>()
+            .Customize(x => x.WaitForNonStaleResults())
+            .Where(e => e.ServiceId == serviceId && e.ClusterId == clusterId)
+            .AnyAsync(cancellationToken);
+
+        return hasEntries == false;
     }
 
     public RavenDbMembershipOptions MembershipOptions { get; set; }
