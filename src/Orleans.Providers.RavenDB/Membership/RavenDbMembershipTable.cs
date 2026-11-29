@@ -274,7 +274,7 @@ public class RavenDbMembershipTable : IMembershipTable
                 session.Advanced.WaitForIndexesAfterSaveChanges();
 
             // Update entry
-            UpdateDocument();
+            CopyEntryToDocument(entry, document);
 
             // Update global table version
             versionDoc.Version = tableVersion.Version;
@@ -282,18 +282,6 @@ public class RavenDbMembershipTable : IMembershipTable
             await session.SaveChangesAsync();
 
             return true;
-
-            void UpdateDocument()
-            {
-                document.SiloName = entry.SiloName;
-                document.SiloAddress = entry.SiloAddress.ToParsableString();
-                document.HostName = entry.HostName;
-                document.Status = entry.Status.ToString();
-                document.ProxyPort = entry.ProxyPort;
-                document.StartTime = entry.StartTime.ToUniversalTime();
-                document.IAmAliveTime = entry.IAmAliveTime.ToUniversalTime();
-                document.RoleName = entry.RoleName;
-            }
         }
         catch (Exception ex)
         {
@@ -414,20 +402,29 @@ public class RavenDbMembershipTable : IMembershipTable
 
     private MembershipEntryDocument ToDocument(MembershipEntry entry)
     {
-        return new MembershipEntryDocument
+        var document = new MembershipEntryDocument
         {
             ClusterId = _clusterId,
-            SiloName = entry.SiloName,
-            SiloAddress = entry.SiloAddress.ToParsableString(),
-            HostName = entry.HostName,
-            Status = entry.Status.ToString(),
-            ProxyPort = entry.ProxyPort,
-            StartTime = entry.StartTime.ToUniversalTime(),
-            IAmAliveTime = entry.IAmAliveTime.ToUniversalTime(),
-            RoleName = entry.RoleName,
-            SuspectTimes = entry.SuspectTimes?.Select(SuspectTime.Create).ToList() ?? [],
             ServiceId = _serviceId
         };
+        CopyEntryToDocument(entry, document);
+        return document;
+    }
+
+    /// <summary>
+    /// Copies every field of a membership entry to its document. Inserts and updates share it, so both store the same fields.
+    /// </summary>
+    private static void CopyEntryToDocument(MembershipEntry entry, MembershipEntryDocument document)
+    {
+        document.SiloName = entry.SiloName;
+        document.SiloAddress = entry.SiloAddress.ToParsableString();
+        document.HostName = entry.HostName;
+        document.Status = entry.Status.ToString();
+        document.ProxyPort = entry.ProxyPort;
+        document.StartTime = entry.StartTime.ToUniversalTime();
+        document.IAmAliveTime = entry.IAmAliveTime.ToUniversalTime();
+        document.RoleName = entry.RoleName;
+        document.SuspectTimes = entry.SuspectTimes?.Select(SuspectTime.Create).ToList() ?? [];
     }
 
     /// <summary>
