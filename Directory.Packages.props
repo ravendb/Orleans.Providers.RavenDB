@@ -15,7 +15,7 @@
     <PackageVersion Include="Microsoft.Orleans.CodeGenerator" Version="10.4.2" />
     <PackageVersion Include="Microsoft.Orleans.Clustering.Cosmos" Version="10.4.2" />
     <PackageVersion Include="Microsoft.Orleans.Persistence.Cosmos" Version="10.4.2" />
-    <PackageVersion Include="Serilog" Version="4.4.0" />
+    <PackageVersion Include="Serilog" Version="4.4.1" />
     <PackageVersion Include="Serilog.Sinks.Seq" Version="9.2.0" />
 
     <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.0" />
@@ -42,7 +42,7 @@
     <PackageVersion Include="Spectre.Console.ImageSharp" Version="0.48.0" />
 
     <PackageVersion Include="RavenDB.Client" Version="6.2.0" />
-    <PackageVersion Include="RavenDB.Embedded" Version="7.2.8" />
+    <PackageVersion Include="RavenDB.Embedded" Version="7.2.9" />
 
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3" />
 
