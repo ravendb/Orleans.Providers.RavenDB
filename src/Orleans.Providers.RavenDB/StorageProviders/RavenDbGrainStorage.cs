@@ -109,6 +109,13 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                     using var blittableJson = inMemorySession!.JsonConverter.ToBlittable(grainState.State, documentInfo: null);
                     inMemorySession.JsonConverter.PopulateEntity(entity, key, blittableJson);
                 }
+                else if (grainState.ETag == null && _transactionMode == TransactionMode.SingleNode)
+                {
+                    // A null ETag means the grain expects no stored state, so the save must fail if the document
+                    // already exists. In Writes mode, storing without a change vector makes the server require a new document.
+                    session.Advanced.OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes;
+                    await session.StoreAsync(grainState.State, key, cancellationToken);
+                }
                 else
                 {
                     await session.StoreAsync(grainState.State, changeVector: grainState.ETag, id: key, token: cancellationToken);
