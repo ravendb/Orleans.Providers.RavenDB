@@ -170,13 +170,27 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                 });
 
                 string key = GetKey<T>(stateName, grainId);
-                session.Delete(key);
+
+                // In single-node mode, delete only if the document is still at the ETag the grain holds, so a stale
+                // activation can't delete newer state. A null ETag deletes without a check, as before.
+                if (_transactionMode == TransactionMode.SingleNode)
+                    session.Delete(key, grainState.ETag);
+                else
+                    session.Delete(key);
                 
                 await session.SaveChangesAsync(cancellationToken);
 
                 grainState.RecordExists = false;
                 grainState.ETag = null;
                 grainState.State = Activator.CreateInstance<T>();
+            }
+            catch (Raven.Client.Exceptions.ConcurrencyException ex)
+            {
+                _logger.LogWarning(ex, "Concurrency exception clearing state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
+                // As in WriteStateAsync: the type Orleans expects for a stale ETag, with the cause as a plain exception.
+                throw new InconsistentStateException(
+                    $"Concurrency exception clearing state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}",
+                    new Exception($"{ex.GetType().FullName}: {ex.Message}"));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
