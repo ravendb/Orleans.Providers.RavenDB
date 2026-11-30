@@ -14,37 +14,37 @@ public class MembershipTestGrain : Grain, IMembershipTestGrain
 
     public Task InitializeMembershipTable(bool tryInitTable)
     {
-        _membershipTable.InitializeMembershipTable(tryInitTable);
+        _membershipTable.InitializeMembershipTableAsync(tryInitTable);
         return Task.CompletedTask;
     }
 
     public Task<bool> InsertRow(MembershipEntry entry, TableVersion tableVersion)
     {
-        return _membershipTable.InsertRow(entry, tableVersion);
+        return _membershipTable.InsertRowAsync(entry, tableVersion);
     }
 
     public Task<bool> UpdateRow(MembershipEntry entry, string etag, TableVersion tableVersion)
     {
-        return _membershipTable.UpdateRow(entry, etag, tableVersion);
+        return _membershipTable.UpdateRowAsync(entry, etag, tableVersion);
     }
 
     public Task<MembershipTableData> ReadRow(SiloAddress siloAddress)
     {
-        return _membershipTable.ReadRow(siloAddress);
+        return _membershipTable.ReadRowAsync(siloAddress);
     }
 
     public Task<MembershipTableData> ReadAll()
     {
-        return _membershipTable.ReadAll();
+        return _membershipTable.ReadAllAsync();
     }
 
     public Task CleanupDefunctSiloEntries(DateTimeOffset beforeDate)
     {
-        return _membershipTable.CleanupDefunctSiloEntries(beforeDate);
+        return _membershipTable.CleanupDefunctSiloEntriesAsync(beforeDate);
     }
 
     public Task DeleteMembershipTableEntries(string clusterId)
     {
-        return _membershipTable.DeleteMembershipTableEntries(clusterId);
+        return _membershipTable.DeleteMembershipTableEntriesAsync(clusterId);
     }
 }

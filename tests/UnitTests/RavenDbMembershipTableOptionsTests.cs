@@ -26,7 +26,7 @@ namespace UnitTests
 
             var exception = await Assert.ThrowsAsync<OrleansException> (async () =>
             {
-                await membershipTable.InitializeMembershipTable(true);
+                await membershipTable.InitializeMembershipTableAsync(true);
             });
             Assert.Contains("Database 'ShouldNotExist' does not exist", exception.Message);
         }
@@ -61,8 +61,8 @@ namespace UnitTests
             var membership1 = new RavenDbMembershipTable(options1, NullLogger<RavenDbMembershipTable>.Instance);
             var membership2 = new RavenDbMembershipTable(options2, NullLogger<RavenDbMembershipTable>.Instance);
 
-            await membership1.InitializeMembershipTable(true);
-            await membership2.InitializeMembershipTable(true);
+            await membership1.InitializeMembershipTableAsync(true);
+            await membership2.InitializeMembershipTableAsync(true);
 
             var siloEntry1 = new MembershipEntry
             {
@@ -78,8 +78,8 @@ namespace UnitTests
 
             var tableVersion = new TableVersion(0, "init");
 
-            await membership1.InsertRow(siloEntry1, tableVersion);
-            await membership2.InsertRow(siloEntry2, tableVersion);
+            await membership1.InsertRowAsync(siloEntry1, tableVersion);
+            await membership2.InsertRowAsync(siloEntry2, tableVersion);
 
             using (var session = documentStore.OpenAsyncSession())
             {
