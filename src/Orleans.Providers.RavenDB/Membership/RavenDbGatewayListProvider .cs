@@ -33,8 +33,13 @@ public class RavenDbGatewayListProvider : IGatewayListProvider
         _logger = logger;
     }
 
-    public Task InitializeGatewayListProvider()
+    public Task InitializeGatewayListProvider() => InitializeGatewayListProviderAsync(CancellationToken.None);
+
+    public Task InitializeGatewayListProviderAsync(CancellationToken cancellationToken = default)
     {
+        // Creating the DocumentStore makes no network call, so there is nothing to pass the token to.
+        cancellationToken.ThrowIfCancellationRequested();
+
         try
         {
             if (_options.DocumentStore != null)
@@ -68,7 +73,10 @@ public class RavenDbGatewayListProvider : IGatewayListProvider
     /// Retrieves a list of currently active gateway URIs from RavenDB.
     /// </summary>
     /// <returns>A list of URIs pointing to active Orleans gateways.</returns>
-    public async Task<IList<Uri>> GetGateways()
+    public Task<IList<Uri>> GetGateways() => GetGatewaysAsync(CancellationToken.None);
+
+    /// <inheritdoc cref="GetGateways()"/>
+    public async Task<IList<Uri>> GetGatewaysAsync(CancellationToken cancellationToken = default)
     {
         _logger.LogDebug("Retrieving active gateways from RavenDB for ClusterId='{ClusterId}'", _options.ClusterId);
 
@@ -77,13 +85,13 @@ public class RavenDbGatewayListProvider : IGatewayListProvider
             using var session = _documentStore!.OpenAsyncSession(_options.DatabaseName);
             var gateways = await session.Query<MembershipEntryDocument, RavenDbMembershipTable.MembershipByClusterIdAliveTimeStatusAndPort>()
                 .Where(entry => entry.ClusterId == _options.ClusterId && entry.Status == SiloStatus.Active.ToString() && entry.ProxyPort > 0)
-                .ToListAsync();
+                .ToListAsync(cancellationToken);
 
             _logger.LogInformation("Retrieved {Count} active gateways from RavenDB", gateways.Count);
 
             return gateways.Select(ToGatewayUri).ToList();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error retrieving active gateways from RavenDB for ClusterId='{ClusterId}'", _options.ClusterId);
             throw;

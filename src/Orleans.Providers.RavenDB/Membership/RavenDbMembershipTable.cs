@@ -32,7 +32,7 @@ public class RavenDbMembershipTable : IMembershipTable
         _serviceId = options.ServiceId ?? _clusterId; // use ClusterId as default ServiceId if not provided
     }
 
-    private async Task InitializeDocumentStoreAsync()
+    private async Task InitializeDocumentStoreAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -58,27 +58,31 @@ public class RavenDbMembershipTable : IMembershipTable
             {
                 await RavenDbDatabaseInitializer.EnsureDatabaseExistsAsync(
                     _documentStore,
-                    _options.DatabaseName!);
+                    _options.DatabaseName!,
+                    cancellationToken);
             }
 
-            var indexes = await _documentStore.Maintenance.SendAsync(new GetIndexNamesOperation(0, int.MaxValue));
+            var indexes = await _documentStore.Maintenance.SendAsync(new GetIndexNamesOperation(0, int.MaxValue), cancellationToken);
             if (indexes.Contains(nameof(MembershipByClusterIdAliveTimeStatusAndPort)) == false)
-                await new MembershipByClusterIdAliveTimeStatusAndPort().ExecuteAsync(_documentStore);
+                await new MembershipByClusterIdAliveTimeStatusAndPort().ExecuteAsync(_documentStore, token: cancellationToken);
 
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, $"Failed to initialize RavenDB DocumentStore. Exception={ex}");
             throw;
         }
     }
 
-    public async Task InitializeMembershipTable(bool tryInitTable)
+    [Obsolete("Use InitializeMembershipTableAsync instead.")]
+    public Task InitializeMembershipTable(bool tryInitTable) => InitializeMembershipTableAsync(tryInitTable, CancellationToken.None);
+
+    public async Task InitializeMembershipTableAsync(bool tryInitTable, CancellationToken cancellationToken = default)
     {
         _logger.LogInformation("Initializing RavenDB Membership Table for ClusterId={ClusterId}", _options.ClusterId);
         try
         {
-            await InitializeDocumentStoreAsync();
+            await InitializeDocumentStoreAsync(cancellationToken);
 
             if (tryInitTable)
             {
@@ -86,12 +90,12 @@ public class RavenDbMembershipTable : IMembershipTable
                 // Check for existing entries or ensure the database exists
                 var count = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
                     .Where(x => x.ClusterId == _clusterId && x.ServiceId == _serviceId)
-                    .CountAsync();
+                    .CountAsync(cancellationToken);
 
                 _logger.LogInformation($"Existing membership entries: {count}");
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error initializing RavenDB Membership Table for ClusterId={ClusterId}", _options.ClusterId);
             throw new OrleansException($"Failed to initialize RavenDB Membership Table for ClusterId={_options.ClusterId}. Exception={ex}");
@@ -104,7 +108,11 @@ public class RavenDbMembershipTable : IMembershipTable
     /// </summary>
     /// <param name="key">The <see cref="SiloAddress"/> of the entry to read.</param>
     /// <returns>The membership data including table version and ETags.</returns>
-    public async Task<MembershipTableData> ReadRow(SiloAddress key)
+    [Obsolete("Use ReadRowAsync instead.")]
+    public Task<MembershipTableData> ReadRow(SiloAddress key) => ReadRowAsync(key, CancellationToken.None);
+
+    /// <inheritdoc cref="ReadRow(SiloAddress)"/>
+    public async Task<MembershipTableData> ReadRowAsync(SiloAddress key, CancellationToken cancellationToken = default)
     {
         _logger.LogDebug("Reading membership entry for SiloAddress={SiloAddress}", key);
 
@@ -115,10 +123,10 @@ public class RavenDbMembershipTable : IMembershipTable
             using var session = _documentStore!.OpenAsyncSession(_databaseName);
             var docId = GetDocumentId(key);
             var document = await session.LoadAsync<MembershipEntryDocument>(docId,
-                builder => builder.IncludeDocuments<TableVersionDocument>(x => tableVersionDocId));
+                builder => builder.IncludeDocuments<TableVersionDocument>(x => tableVersionDocId), cancellationToken);
 
             // Load the TableVersion separately
-            var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId);
+            var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId, cancellationToken);
             var tableVersion = versionDoc != null
                 ? new TableVersion(versionDoc.Version, session.Advanced.GetChangeVectorFor(versionDoc))
                 : new TableVersion(0, "0"); // Default version if no version document exists
@@ -132,7 +140,7 @@ public class RavenDbMembershipTable : IMembershipTable
                 tableVersion
             );
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error reading membership entry for SiloAddress={SiloAddress}", key);
             throw new OrleansException($"Failed to read membership entry for SiloAddress={key}. Exception={ex}");
@@ -142,7 +150,11 @@ public class RavenDbMembershipTable : IMembershipTable
     /// <summary>
     /// Reads all membership entries from the table along with the current table version.
     /// </summary>
-    public async Task<MembershipTableData> ReadAll()
+    [Obsolete("Use ReadAllAsync instead.")]
+    public Task<MembershipTableData> ReadAll() => ReadAllAsync(CancellationToken.None);
+
+    /// <inheritdoc cref="ReadAll()"/>
+    public async Task<MembershipTableData> ReadAllAsync(CancellationToken cancellationToken = default)
     {
         _logger.LogDebug("Reading all membership entries for ClusterId={ClusterId}", _options.ClusterId);
 
@@ -155,21 +167,21 @@ public class RavenDbMembershipTable : IMembershipTable
             var documents = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
                 .Where(doc => doc.ClusterId == _clusterId && doc.ServiceId == _serviceId)
                 .Include(x => tableVersionDocId)
-                .ToListAsync();
+                .ToListAsync(cancellationToken);
 
             var entriesWithETags = documents
                 .Select(doc => Tuple.Create(ToMembershipEntry(doc), session.Advanced.GetChangeVectorFor(doc)))
                 .ToList();
 
             // Load the global table version
-            var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId);
+            var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId, cancellationToken);
             var tableVersion = versionDoc != null
                 ? new TableVersion(versionDoc.Version, session.Advanced.GetChangeVectorFor(versionDoc))
                 : new TableVersion(0, "0"); // Default if no version doc exists
 
             return new MembershipTableData(entriesWithETags, tableVersion);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error reading all membership entries for ClusterId={ClusterId}", _options.ClusterId);
             throw new OrleansException($"Failed to read membership entries for ClusterId={_options.ClusterId}. Exception={ex}");
@@ -179,7 +191,11 @@ public class RavenDbMembershipTable : IMembershipTable
     /// <summary>
     /// Attempts to insert a new membership entry. Will fail if an entry already exists or version is outdated.
     /// </summary>
-    public async Task<bool> InsertRow(MembershipEntry entry, TableVersion tableVersion)
+    [Obsolete("Use InsertRowAsync instead.")]
+    public Task<bool> InsertRow(MembershipEntry entry, TableVersion tableVersion) => InsertRowAsync(entry, tableVersion, CancellationToken.None);
+
+    /// <inheritdoc cref="InsertRow(MembershipEntry, TableVersion)"/>
+    public async Task<bool> InsertRowAsync(MembershipEntry entry, TableVersion tableVersion, CancellationToken cancellationToken = default)
     {
         _logger.LogDebug("Inserting membership entry for SiloAddress={SiloAddress}", entry.SiloAddress);
 
@@ -190,7 +206,7 @@ public class RavenDbMembershipTable : IMembershipTable
             var versionDocId = GetTableVersionDocId();
 
             // Load the current TableVersion from RavenDB
-            var versionDoc = await session.LoadAsync<TableVersionDocument>(versionDocId) ?? new TableVersionDocument
+            var versionDoc = await session.LoadAsync<TableVersionDocument>(versionDocId, cancellationToken) ?? new TableVersionDocument
             {
                 DeploymentId = versionDocId,
                 Version = 0
@@ -208,7 +224,7 @@ public class RavenDbMembershipTable : IMembershipTable
             var docId = GetDocumentId(entry.SiloAddress);
 
             // Check for duplicate silo entry
-            var exists = await session.Advanced.ExistsAsync(docId);
+            var exists = await session.Advanced.ExistsAsync(docId, cancellationToken);
             if (exists)
             {
                 _logger.LogWarning("InsertRow failed: Duplicate entry for SiloAddress {SiloAddress}", entry.SiloAddress);
@@ -222,17 +238,17 @@ public class RavenDbMembershipTable : IMembershipTable
             // Insert the new membership entry
             var document = ToDocument(entry);
             document.ClusterId = _clusterId;
-            await session.StoreAsync(document, docId);
+            await session.StoreAsync(document, docId, cancellationToken);
 
             // Update the TableVersion
             versionDoc.Version = tableVersion.Version;
-            await session.StoreAsync(versionDoc, versionDocId);
+            await session.StoreAsync(versionDoc, versionDocId, cancellationToken);
 
-            await session.SaveChangesAsync();
+            await session.SaveChangesAsync(cancellationToken);
 
             return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error inserting membership entry for SiloAddress={SiloAddress}", entry.SiloAddress);
             throw new OrleansException($"Failed to insert membership entry for SiloAddress={entry.SiloAddress}. Exception={ex}");
@@ -243,7 +259,12 @@ public class RavenDbMembershipTable : IMembershipTable
     /// <summary>
     /// Updates an existing membership entry if the provided ETag and table version are valid.
     /// </summary>
-    public async Task<bool> UpdateRow(MembershipEntry entry, string etag, TableVersion tableVersion)
+    [Obsolete("Use UpdateRowAsync instead.")]
+    public Task<bool> UpdateRow(MembershipEntry entry, string etag, TableVersion tableVersion)
+        => UpdateRowAsync(entry, etag, tableVersion, CancellationToken.None);
+
+    /// <inheritdoc cref="UpdateRow(MembershipEntry, string, TableVersion)"/>
+    public async Task<bool> UpdateRowAsync(MembershipEntry entry, string etag, TableVersion tableVersion, CancellationToken cancellationToken = default)
     {
         _logger.LogDebug("Updating membership entry for SiloAddress={SiloAddress}", entry.SiloAddress);
 
@@ -253,13 +274,13 @@ public class RavenDbMembershipTable : IMembershipTable
             var tableVersionDocId = GetTableVersionDocId();
 
             using var session = _documentStore!.OpenAsyncSession(_databaseName);
-            var document = await session.LoadAsync<MembershipEntryDocument>(documentId, builder => builder.IncludeDocuments(x => tableVersionDocId));
+            var document = await session.LoadAsync<MembershipEntryDocument>(documentId, builder => builder.IncludeDocuments(x => tableVersionDocId), cancellationToken);
 
             if (document == null || session.Advanced.GetChangeVectorFor(document) != etag)
                 return false; // Document doesn't exist or ETag mismatch
 
             // Load the global TableVersion
-            var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId);
+            var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId, cancellationToken);
 
             // Ensure the provided TableVersion is greater than the stored version
             if (versionDoc == null || tableVersion.Version <= versionDoc.Version)
@@ -279,11 +300,11 @@ public class RavenDbMembershipTable : IMembershipTable
             // Update global table version
             versionDoc.Version = tableVersion.Version;
 
-            await session.SaveChangesAsync();
+            await session.SaveChangesAsync(cancellationToken);
 
             return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error updating membership entry for SiloAddress={SiloAddress}", entry.SiloAddress);
             throw new OrleansException($"Failed to update membership entry for SiloAddress={entry.SiloAddress}. Exception={ex}");
@@ -293,7 +314,11 @@ public class RavenDbMembershipTable : IMembershipTable
     /// <summary>
     /// Updates the <c>IAmAliveTime</c> field for the given membership entry's silo.
     /// </summary>
-    public async Task UpdateIAmAlive(MembershipEntry entry)
+    [Obsolete("Use UpdateIAmAliveAsync instead.")]
+    public Task UpdateIAmAlive(MembershipEntry entry) => UpdateIAmAliveAsync(entry, CancellationToken.None);
+
+    /// <inheritdoc cref="UpdateIAmAlive(MembershipEntry)"/>
+    public async Task UpdateIAmAliveAsync(MembershipEntry entry, CancellationToken cancellationToken = default)
     {
         _logger.LogDebug("Updating IAmAliveTime for SiloAddress={SiloAddress}", entry.SiloAddress);
 
@@ -301,7 +326,7 @@ public class RavenDbMembershipTable : IMembershipTable
         {
             using var session = _documentStore!.OpenAsyncSession(_databaseName);
             var documentId = GetDocumentId(entry.SiloAddress); // Convert SiloAddress to string
-            var document = await session.LoadAsync<MembershipEntryDocument>(documentId);
+            var document = await session.LoadAsync<MembershipEntryDocument>(documentId, cancellationToken);
 
             if (document == null)
                 return;
@@ -310,9 +335,9 @@ public class RavenDbMembershipTable : IMembershipTable
             if (_options.WaitForIndexesAfterSaveChanges)
                 session.Advanced.WaitForIndexesAfterSaveChanges();
 
-            await session.SaveChangesAsync();
+            await session.SaveChangesAsync(cancellationToken);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error updating IAmAliveTime for SiloAddress={SiloAddress}", entry.SiloAddress);
             throw new OrleansException($"Failed to update IAmAliveTime for SiloAddress={entry.SiloAddress}. Exception={ex}");
@@ -323,7 +348,11 @@ public class RavenDbMembershipTable : IMembershipTable
     /// <summary>
     /// Deletes all membership entries for a given cluster.
     /// </summary>
-    public async Task DeleteMembershipTableEntries(string clusterId)
+    [Obsolete("Use DeleteMembershipTableEntriesAsync instead.")]
+    public Task DeleteMembershipTableEntries(string clusterId) => DeleteMembershipTableEntriesAsync(clusterId, CancellationToken.None);
+
+    /// <inheritdoc cref="DeleteMembershipTableEntries(string)"/>
+    public async Task DeleteMembershipTableEntriesAsync(string clusterId, CancellationToken cancellationToken = default)
     {
         _logger.LogDebug("Deleting membership table entries for ClusterId={ClusterId}", clusterId);
 
@@ -332,7 +361,7 @@ public class RavenDbMembershipTable : IMembershipTable
             using var session = _documentStore!.OpenAsyncSession(_databaseName);
             var entriesToDelete = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
                 .Where(e => e.ClusterId == clusterId)
-                .ToListAsync();
+                .ToListAsync(cancellationToken);
 
             foreach (var entry in entriesToDelete)
             {
@@ -341,9 +370,9 @@ public class RavenDbMembershipTable : IMembershipTable
 
             var tableVersionDocId = $"TableVersion/{_serviceId}/{clusterId}";
             session.Delete(tableVersionDocId);
-            await session.SaveChangesAsync();
+            await session.SaveChangesAsync(cancellationToken);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error deleting membership table entries for ClusterId={ClusterId}", clusterId);
             throw new OrleansException($"Failed to delete membership table entries for ClusterId={clusterId}. Exception={ex}");
@@ -353,7 +382,11 @@ public class RavenDbMembershipTable : IMembershipTable
     /// <summary>
     /// Cleans up entries for silos that are no longer active and whose <c>IAmAliveTime</c> is older than the cutoff.
     /// </summary>
-    public async Task CleanupDefunctSiloEntries(DateTimeOffset cutoff)
+    [Obsolete("Use CleanupDefunctSiloEntriesAsync instead.")]
+    public Task CleanupDefunctSiloEntries(DateTimeOffset cutoff) => CleanupDefunctSiloEntriesAsync(cutoff, CancellationToken.None);
+
+    /// <inheritdoc cref="CleanupDefunctSiloEntries(DateTimeOffset)"/>
+    public async Task CleanupDefunctSiloEntriesAsync(DateTimeOffset cutoff, CancellationToken cancellationToken = default)
     {
         _logger.LogDebug("Cleaning up defunct silo entries before cutoff={Cutoff}", cutoff);
 
@@ -365,19 +398,19 @@ public class RavenDbMembershipTable : IMembershipTable
             var defunctEntries = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
                 .Where(e => e.IAmAliveTime < cutoff.UtcDateTime && e.Status != SiloStatus.Active.ToString())
                  .Include(x => tableVersionDocId)
-                .ToListAsync();
+                .ToListAsync(cancellationToken);
 
             foreach (var entry in defunctEntries)
             {
                 session.Delete(entry);
             }
 
-            var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId);
+            var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId, cancellationToken);
             versionDoc.Version += 1;
 
-            await session.SaveChangesAsync();
+            await session.SaveChangesAsync(cancellationToken);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error cleaning up defunct silo entries before cutoff={Cutoff}", cutoff);
             throw new OrleansException($"Failed to clean up defunct silo entries before cutoff={cutoff}. Exception={ex}");

@@ -55,7 +55,7 @@ public class RavenDbDatabaseInitializationTests : IClassFixture<RavenDbFixture>
                 },
                 NullLogger<RavenDbReminderTable>.Instance);
 
-            starters.Add(() => membership.InitializeMembershipTable(true));
+            starters.Add(() => membership.InitializeMembershipTableAsync(true));
             starters.Add(() => reminders.StartAsync(CancellationToken.None));
         }
 

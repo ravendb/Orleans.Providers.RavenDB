@@ -41,7 +41,11 @@ namespace Orleans.Providers.RavenDb.StorageProviders
         /// <param name="stateName">The logical name of the state.</param>
         /// <param name="grainId">The unique grain ID.</param>
         /// <param name="grainState">The grain state object to populate.</param>
-        public async Task ReadStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+        public Task ReadStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+            => ReadStateAsync(stateName, grainId, grainState, CancellationToken.None);
+
+        /// <inheritdoc cref="ReadStateAsync{T}(string, GrainId, IGrainState{T})"/>
+        public async Task ReadStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState, CancellationToken cancellationToken)
         {
             _logger.LogDebug("Reading state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
             try
@@ -50,7 +54,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
 
                 string key = GetKey<T>(stateName, grainId);
                 
-                var storedData = await session.LoadAsync<T>(key);
+                var storedData = await session.LoadAsync<T>(key, cancellationToken);
                 if (storedData != null)
                 {
                     grainState.RecordExists = true;
@@ -62,7 +66,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                     grainState.RecordExists = false;
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Error reading state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
                 throw new OrleansException($"Failed to read state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}");
@@ -76,7 +80,11 @@ namespace Orleans.Providers.RavenDb.StorageProviders
         /// <param name="stateName">The logical name of the state.</param>
         /// <param name="grainId">The unique grain ID.</param>
         /// <param name="grainState">The grain state to persist.</param>
-        public async Task WriteStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+        public Task WriteStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+            => WriteStateAsync(stateName, grainId, grainState, CancellationToken.None);
+
+        /// <inheritdoc cref="WriteStateAsync{T}(string, GrainId, IGrainState{T})"/>
+        public async Task WriteStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState, CancellationToken cancellationToken)
         {
             _logger.LogDebug("Writing state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
 
@@ -92,7 +100,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
 
                 if (_transactionMode == TransactionMode.ClusterWide && grainState.ETag != null)
                 {
-                    entity = await session.LoadAsync<T>(key);
+                    entity = await session.LoadAsync<T>(key, cancellationToken);
 
                     var inMemorySession = session as InMemoryDocumentSessionOperations;
                     using var blittableJson = inMemorySession!.JsonConverter.ToBlittable(grainState.State, documentInfo: null);
@@ -100,10 +108,10 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                 }
                 else
                 {
-                    await session.StoreAsync(grainState.State, changeVector: grainState.ETag, id: key);
+                    await session.StoreAsync(grainState.State, changeVector: grainState.ETag, id: key, token: cancellationToken);
                 }
 
-                await session.SaveChangesAsync();
+                await session.SaveChangesAsync(cancellationToken);
 
                 grainState.ETag = session.Advanced.GetChangeVectorFor(entity);
                 grainState.RecordExists = true;
@@ -120,7 +128,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                     $"Concurrency exception writing state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}",
                     new Exception($"{ex.GetType().FullName}: {ex.Message}"));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Error writing state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
                 throw new OrleansException($"Failed to write state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}");
@@ -134,7 +142,11 @@ namespace Orleans.Providers.RavenDb.StorageProviders
         /// <param name="stateName">The logical name of the state.</param>
         /// <param name="grainId">The unique grain ID.</param>
         /// <param name="grainState">The grain state being cleared.</param>
-        public async Task ClearStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+        public Task ClearStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+            => ClearStateAsync(stateName, grainId, grainState, CancellationToken.None);
+
+        /// <inheritdoc cref="ClearStateAsync{T}(string, GrainId, IGrainState{T})"/>
+        public async Task ClearStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState, CancellationToken cancellationToken)
         {
             _logger.LogDebug("Clearing state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
 
@@ -148,13 +160,13 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                 string key = GetKey<T>(stateName, grainId);
                 session.Delete(key);
                 
-                await session.SaveChangesAsync();
+                await session.SaveChangesAsync(cancellationToken);
 
                 grainState.RecordExists = false;
                 grainState.ETag = null;
                 grainState.State = Activator.CreateInstance<T>();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Error clearing state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
                 throw new OrleansException($"Failed to clear state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}");

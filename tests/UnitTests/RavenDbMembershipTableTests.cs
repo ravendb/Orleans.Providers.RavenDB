@@ -153,7 +153,8 @@ public class RavenDbMembershipTableTests : MembershipTableTestsBase, IClassFixtu
     [Fact]
     public void Test_DeleteMembershipTableEntries_AwaitsQueryInsteadOfBlocking()
     {
-        var method = typeof(RavenDbMembershipTable).GetMethod(nameof(IMembershipTable.DeleteMembershipTableEntries));
+        // The tokenless DeleteMembershipTableEntries only forwards here, so the query lives in the Async version.
+        var method = typeof(RavenDbMembershipTable).GetMethod(nameof(RavenDbMembershipTable.DeleteMembershipTableEntriesAsync));
         Assert.NotNull(method);
 
         var stateMachine = method!.GetCustomAttribute<AsyncStateMachineAttribute>()?.StateMachineType;
