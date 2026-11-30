@@ -63,7 +63,10 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                 }
                 else
                 {
+                    // No stored state: drop what the grain held in memory, as ClearStateAsync does.
                     grainState.RecordExists = false;
+                    grainState.ETag = null;
+                    grainState.State = Activator.CreateInstance<T>();
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
