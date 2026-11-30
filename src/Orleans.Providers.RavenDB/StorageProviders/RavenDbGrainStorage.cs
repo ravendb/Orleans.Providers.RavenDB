@@ -124,7 +124,9 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                 // RavenDB's ConcurrencyException, so attaching it directly replaces this
                 // exception with a CodecNotFoundException on the caller. This keeps the failing
                 // type and message available for diagnosis while still crossing the wire.
-                throw new OrleansException(
+                // InconsistentStateException is the type Orleans expects for a stale ETag: it deactivates the
+                // grain, so the next call reads the current state.
+                throw new InconsistentStateException(
                     $"Concurrency exception writing state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}",
                     new Exception($"{ex.GetType().FullName}: {ex.Message}"));
             }
