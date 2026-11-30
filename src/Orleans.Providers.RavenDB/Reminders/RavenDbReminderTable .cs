@@ -207,10 +207,10 @@ namespace Orleans.Providers.RavenDb.Reminders
         /// </summary>
         /// <param name="entry">The reminder entry to upsert.</param>
         /// <returns>The ETag of the stored document after the operation.</returns>
-        public Task<string> UpsertRow(ReminderEntry entry) => UpsertRow(entry, CancellationToken.None);
+        public Task<string?> UpsertRow(ReminderEntry entry) => UpsertRow(entry, CancellationToken.None);
 
         /// <inheritdoc cref="UpsertRow(ReminderEntry)"/>
-        public async Task<string> UpsertRow(ReminderEntry entry, CancellationToken cancellationToken)
+        public async Task<string?> UpsertRow(ReminderEntry entry, CancellationToken cancellationToken)
         {
             _logger.LogDebug("Upserting reminder row for GrainId={GrainId}, ReminderName={ReminderName}", entry.GrainId, entry.ReminderName);
             try
