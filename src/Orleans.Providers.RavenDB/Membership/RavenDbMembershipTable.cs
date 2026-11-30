@@ -4,6 +4,8 @@ using Raven.Client.Documents;
 using Raven.Client.Documents.Indexes;
 using Raven.Client.Documents.Linq;
 using Raven.Client.Documents.Operations.Indexes;
+using Raven.Client.Documents.Session;
+using Raven.Client.Exceptions;
 using Raven.Client.ServerWide;
 using Raven.Client.ServerWide.Operations;
 
@@ -231,7 +233,8 @@ public class RavenDbMembershipTable : IMembershipTable
                 return false;
             }
 
-            session.Advanced.UseOptimisticConcurrency = true;
+            // The new row document must not exist yet, and the table document must not change after we loaded it.
+            session.Advanced.OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes;
             if (_options.WaitForIndexesAfterSaveChanges)
                 session.Advanced.WaitForIndexesAfterSaveChanges();
 
@@ -247,6 +250,12 @@ public class RavenDbMembershipTable : IMembershipTable
             await session.SaveChangesAsync(cancellationToken);
 
             return true;
+        }
+        catch (ConcurrencyException)
+        {
+            // Another call inserted the row or changed the table first. Orleans re-reads the table and retries on false.
+            _logger.LogDebug("InsertRow lost a concurrent write for SiloAddress={SiloAddress}", entry.SiloAddress);
+            return false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -290,7 +299,8 @@ public class RavenDbMembershipTable : IMembershipTable
                 return false;
             }
 
-            session.Advanced.UseOptimisticConcurrency = true;
+            // The row and table documents must not change after we loaded them.
+            session.Advanced.OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes;
             if (_options.WaitForIndexesAfterSaveChanges)
                 session.Advanced.WaitForIndexesAfterSaveChanges();
 
@@ -303,6 +313,12 @@ public class RavenDbMembershipTable : IMembershipTable
             await session.SaveChangesAsync(cancellationToken);
 
             return true;
+        }
+        catch (ConcurrencyException)
+        {
+            // Another call changed the row or the table first. Orleans re-reads the table and retries on false.
+            _logger.LogDebug("UpdateRow lost a concurrent write for SiloAddress={SiloAddress}", entry.SiloAddress);
+            return false;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
