@@ -17,6 +17,8 @@ namespace Orleans.Providers.RavenDb.StorageProviders
     /// </summary>
     public class RavenDbGrainStorage : IGrainStorage, ILifecycleParticipant<ISiloLifecycle>
     {
+        private const string WriteStampMetadataKey = "Orleans-Write-Stamp";
+
         private readonly RavenDbGrainStorageOptions _options;
         private readonly ILogger<RavenDbGrainStorage> _logger;
         private IDocumentStore? _documentStore;
@@ -105,9 +107,22 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                 {
                     entity = await session.LoadAsync<T>(key, cancellationToken);
 
+                    // A cluster-wide session doesn't accept a change vector on store, so check the grain's ETag here:
+                    // if the document was changed or deleted since the grain read it, the grain must not overwrite it.
+                    var currentETag = entity == null ? null : session.Advanced.GetChangeVectorFor(entity);
+                    if (currentETag != grainState.ETag)
+                        throw new Raven.Client.Exceptions.ConcurrencyException(
+                            $"Document '{key}' is at change vector '{currentETag ?? "(deleted)"}', but the grain expected '{grainState.ETag}'.");
+
                     var inMemorySession = session as InMemoryDocumentSessionOperations;
                     using var blittableJson = inMemorySession!.JsonConverter.ToBlittable(grainState.State, documentInfo: null);
                     inMemorySession.JsonConverter.PopulateEntity(entity, key, blittableJson);
+
+                    // The session skips saving an unchanged document, so writing the same values would keep the change
+                    // vector (the ETag). Bump a metadata stamp on every write: Orleans expects a new ETag after each one.
+                    var metadata = session.Advanced.GetMetadataFor(entity);
+                    var stamp = metadata.ContainsKey(WriteStampMetadataKey) ? metadata.GetLong(WriteStampMetadataKey) : 0;
+                    metadata[WriteStampMetadataKey] = stamp + 1;
                 }
                 else if (grainState.ETag == null && _transactionMode == TransactionMode.SingleNode)
                 {
@@ -171,12 +186,28 @@ namespace Orleans.Providers.RavenDb.StorageProviders
 
                 string key = GetKey<T>(stateName, grainId);
 
-                // In single-node mode, delete only if the document is still at the ETag the grain holds, so a stale
-                // activation can't delete newer state. A null ETag deletes without a check, as before.
+                // Delete only if the document is still at the ETag the grain holds, so a stale activation can't delete
+                // newer state. A null ETag deletes without a check, as before.
                 if (_transactionMode == TransactionMode.SingleNode)
+                {
                     session.Delete(key, grainState.ETag);
+                }
+                else if (grainState.ETag != null)
+                {
+                    // A cluster-wide session doesn't accept a change vector on delete, so load the document and check the
+                    // grain's ETag here, as in WriteStateAsync. Deleting the loaded entity keeps it under the atomic guard.
+                    var entity = await session.LoadAsync<T>(key, cancellationToken);
+                    var currentETag = entity == null ? null : session.Advanced.GetChangeVectorFor(entity);
+                    if (currentETag != grainState.ETag)
+                        throw new Raven.Client.Exceptions.ConcurrencyException(
+                            $"Document '{key}' is at change vector '{currentETag ?? "(deleted)"}', but the grain expected '{grainState.ETag}'.");
+
+                    session.Delete(entity);
+                }
                 else
+                {
                     session.Delete(key);
+                }
                 
                 await session.SaveChangesAsync(cancellationToken);
 
