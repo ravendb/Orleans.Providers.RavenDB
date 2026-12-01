@@ -1,11 +1,15 @@
+using System.Linq.Expressions;
 using Microsoft.Extensions.Logging;
 using Orleans.Providers.RavenDb.Configuration;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Indexes;
 using Raven.Client.Documents.Linq;
 using Raven.Client.Documents.Operations.Indexes;
+using Raven.Client.Documents.Queries;
+using Raven.Client.Documents.Queries.TimeSeries;
 using Raven.Client.Documents.Session;
 using Raven.Client.Exceptions;
+using Raven.Client.Exceptions.Documents;
 using Raven.Client.ServerWide;
 using Raven.Client.ServerWide.Operations;
 
@@ -23,6 +27,21 @@ public class RavenDbMembershipTable : IMembershipTable
     private readonly string? _databaseName;
     private readonly string _clusterId;
     private readonly string _serviceId;
+    private string? _readRowQuery;
+
+    // Heartbeats are stored in a time series on the silo's document, not in the document itself. Appending to an existing
+    // time series doesn't change the document's change vector, so a heartbeat leaves the row ETag that Orleans read before
+    // it valid. Creating a time series does change the document (its metadata lists the series), so InsertRow creates it
+    // in the same save as the document.
+    private const string HeartbeatTimeSeries = "IAmAlive";
+
+    // Projects each silo document with its change vector and its latest heartbeat, so a read needs one request.
+    private static readonly Expression<Func<MembershipEntryDocument, MembershipRow>> ToMembershipRow = m => new MembershipRow
+    {
+        Document = m,
+        ChangeVector = RavenQuery.Metadata(m)["@change-vector"].ToString()!,
+        LatestHeartbeat = RavenQuery.TimeSeries(m, HeartbeatTimeSeries).Select(x => x.Max()).ToList()
+    };
 
     public RavenDbMembershipTable(RavenDbMembershipOptions options,
         ILogger<RavenDbMembershipTable> logger)
@@ -123,9 +142,9 @@ public class RavenDbMembershipTable : IMembershipTable
             var tableVersionDocId = GetTableVersionDocId();
 
             using var session = _documentStore!.OpenAsyncSession(_databaseName);
-            var docId = GetDocumentId(key);
-            var document = await session.LoadAsync<MembershipEntryDocument>(docId,
-                builder => builder.IncludeDocuments<TableVersionDocument>(x => tableVersionDocId), cancellationToken);
+            var rows = await session.Advanced.AsyncRawQuery<MembershipRow>(GetReadRowQuery())
+                .AddParameter("id", GetDocumentId(key))
+                .ToListAsync(cancellationToken);
 
             // Load the TableVersion separately
             var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId, cancellationToken);
@@ -133,14 +152,7 @@ public class RavenDbMembershipTable : IMembershipTable
                 ? new TableVersion(versionDoc.Version, session.Advanced.GetChangeVectorFor(versionDoc))
                 : new TableVersion(0, "0"); // Default version if no version document exists
 
-            if (document == null)
-                return new MembershipTableData([], tableVersion);
-            
-            var entry = ToMembershipEntry(document);
-            return new MembershipTableData(
-                [Tuple.Create(entry, session.Advanced.GetChangeVectorFor(document))],
-                tableVersion
-            );
+            return new MembershipTableData(ToEntriesWithETags(rows), tableVersion);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -166,14 +178,12 @@ public class RavenDbMembershipTable : IMembershipTable
 
             var tableVersionDocId = GetTableVersionDocId();
 
-            var documents = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
-                .Where(doc => doc.ClusterId == _clusterId && doc.ServiceId == _serviceId)
-                .Include(x => tableVersionDocId)
+            var rows = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
+                .Where(m => m.ClusterId == _clusterId && m.ServiceId == _serviceId)
+                .Select(ToMembershipRow)
                 .ToListAsync(cancellationToken);
 
-            var entriesWithETags = documents
-                .Select(doc => Tuple.Create(ToMembershipEntry(doc), session.Advanced.GetChangeVectorFor(doc)))
-                .ToList();
+            var entriesWithETags = ToEntriesWithETags(rows);
 
             // Load the global table version
             var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId, cancellationToken);
@@ -242,6 +252,7 @@ public class RavenDbMembershipTable : IMembershipTable
             var document = ToDocument(entry);
             document.ClusterId = _clusterId;
             await session.StoreAsync(document, docId, cancellationToken);
+            AppendHeartbeat(session, docId, entry.IAmAliveTime); // creates the heartbeat series with the document
 
             // Update the TableVersion
             versionDoc.Version = tableVersion.Version;
@@ -340,18 +351,15 @@ public class RavenDbMembershipTable : IMembershipTable
 
         try
         {
+            // Only the heartbeat time series changes. The document is neither loaded nor saved, so its change vector,
+            // the row ETag, stays the same. No index reads the time series, so there is nothing to wait for.
             using var session = _documentStore!.OpenAsyncSession(_databaseName);
-            var documentId = GetDocumentId(entry.SiloAddress); // Convert SiloAddress to string
-            var document = await session.LoadAsync<MembershipEntryDocument>(documentId, cancellationToken);
-
-            if (document == null)
-                return;
-
-            document.IAmAliveTime = entry.IAmAliveTime.ToUniversalTime();
-            if (_options.WaitForIndexesAfterSaveChanges)
-                session.Advanced.WaitForIndexesAfterSaveChanges();
-
+            AppendHeartbeat(session, GetDocumentId(entry.SiloAddress), entry.IAmAliveTime);
             await session.SaveChangesAsync(cancellationToken);
+        }
+        catch (DocumentDoesNotExistException)
+        {
+            // The silo's row doesn't exist, so there is nothing to heartbeat (as when the row is missing on a load).
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -433,7 +441,50 @@ public class RavenDbMembershipTable : IMembershipTable
         }
     }
 
-    private MembershipEntry ToMembershipEntry(MembershipEntryDocument document)
+    /// <summary>
+    /// Appends a heartbeat. The value is the heartbeat time in Unix milliseconds, so the Max() in
+    /// <see cref="ToMembershipRow"/> returns the latest heartbeat even if heartbeats arrive out of order.
+    /// </summary>
+    private static void AppendHeartbeat(IAsyncDocumentSession session, string documentId, DateTime iAmAliveTime)
+    {
+        var utc = iAmAliveTime.ToUniversalTime();
+        session.TimeSeriesFor(documentId, HeartbeatTimeSeries).Append(utc, (utc - DateTime.UnixEpoch).TotalMilliseconds);
+    }
+
+    /// <summary>
+    /// Reads one silo by document ID from the collection, not through the index, so a just-inserted row is never missed.
+    /// LINQ can't filter by document ID here (the document has no Id property), so this read is RQL; it returns the same
+    /// fields as <see cref="ToMembershipRow"/>.
+    /// </summary>
+    private string GetReadRowQuery()
+    {
+        return _readRowQuery ??=
+            "declare timeseries latestHeartbeat(m) { from m." + HeartbeatTimeSeries + " select max() } " +
+            $"from '{_documentStore!.Conventions.GetCollectionName(typeof(MembershipEntryDocument))}' as m " +
+            "where id() = $id " +
+            "select { Document: m, ChangeVector: getMetadata(m)['@change-vector'], LatestHeartbeat: latestHeartbeat(m) }";
+    }
+
+    private static List<Tuple<MembershipEntry, string>> ToEntriesWithETags(List<MembershipRow> rows)
+    {
+        var entries = new List<Tuple<MembershipEntry, string>>(rows.Count);
+        foreach (var row in rows)
+            entries.Add(Tuple.Create(ToMembershipEntry(row.Document, GetLatestHeartbeat(row)), row.ChangeVector));
+        return entries;
+    }
+
+    private static DateTime? GetLatestHeartbeat(MembershipRow row)
+    {
+        var results = row.LatestHeartbeat?.Results;
+        if (results is not { Length: > 0 } || results[0].Max is not { Length: > 0 } max)
+            return null; // no heartbeat series, for example a row written by an older version of this provider
+
+        return DateTime.UnixEpoch.AddMilliseconds(max[0]);
+    }
+
+    /// <param name="latestHeartbeat">The latest heartbeat in the time series, if any. The document's own
+    /// <c>IAmAliveTime</c> comes from the last insert or update, so the later of the two is the silo's last sign of life.</param>
+    private static MembershipEntry ToMembershipEntry(MembershipEntryDocument document, DateTime? latestHeartbeat)
     {
         return new MembershipEntry
         {
@@ -443,10 +494,20 @@ public class RavenDbMembershipTable : IMembershipTable
             Status = Enum.Parse<SiloStatus>(document.Status),
             ProxyPort = document.ProxyPort,
             StartTime = document.StartTime,
-            IAmAliveTime = document.IAmAliveTime,
+            IAmAliveTime = latestHeartbeat > document.IAmAliveTime ? latestHeartbeat.Value : document.IAmAliveTime,
             RoleName = document.RoleName,
             SuspectTimes = document.SuspectTimes?.Select(x => x.ToTuple()).ToList()
         };
+    }
+
+    /// <summary>
+    /// One silo as returned by the read queries: the document, its change vector (the row ETag) and its latest heartbeat.
+    /// </summary>
+    private sealed class MembershipRow
+    {
+        public MembershipEntryDocument Document { get; set; } = null!;
+        public string ChangeVector { get; set; } = null!;
+        public TimeSeriesAggregationResult? LatestHeartbeat { get; set; }
     }
 
     private MembershipEntryDocument ToDocument(MembershipEntry entry)
