@@ -10,15 +10,17 @@ namespace UnitTests;
 
 /// <summary>
 /// Orleans' grain storage conformance tests (Orleans.Persistence.TestKit), run against RavenDbGrainStorage
-/// on the embedded RavenDB server the other tests use.
+/// on the embedded RavenDB server the other tests use, in normal (single-node) transaction mode.
 /// </summary>
-public class RavenDbGrainStorageTestKitTests : GrainStorageTestRunner, IClassFixture<RavenDbGrainStorageTestKitTests.Fixture>
+public class RavenDbGrainStorageTestKitTests : RavenDbGrainStorageTestKitTests<RavenDbGrainStorageTestKitTests.Fixture>
 {
     public class Fixture : GrainStorageTestFixture, IAsyncLifetime
     {
         private readonly string _databaseName = Guid.NewGuid().ToString();
 
         protected override string StorageProviderName => "RavenDbTestKitStorage";
+
+        protected virtual bool UseClusterWideTransactions => false;
 
         protected override void ConfigureSilo(ISiloBuilder siloBuilder)
         {
@@ -27,6 +29,7 @@ public class RavenDbGrainStorageTestKitTests : GrainStorageTestRunner, IClassFix
             {
                 options.DatabaseName = _databaseName;
                 options.Urls = [RavenDbFixture.ServerUrl.AbsoluteUri];
+                options.UseClusterWideTransactions = UseClusterWideTransactions;
             });
         }
 
@@ -40,6 +43,34 @@ public class RavenDbGrainStorageTestKitTests : GrainStorageTestRunner, IClassFix
     }
 
     public RavenDbGrainStorageTestKitTests(Fixture fixture)
+        : base(fixture)
+    {
+    }
+}
+
+/// <summary>
+/// The same conformance tests with cluster-wide transactions (UseClusterWideTransactions = true).
+/// </summary>
+public class RavenDbClusterWideGrainStorageTestKitTests : RavenDbGrainStorageTestKitTests<RavenDbClusterWideGrainStorageTestKitTests.Fixture>
+{
+    public class Fixture : RavenDbGrainStorageTestKitTests.Fixture
+    {
+        protected override bool UseClusterWideTransactions => true;
+    }
+
+    public RavenDbClusterWideGrainStorageTestKitTests(Fixture fixture)
+        : base(fixture)
+    {
+    }
+}
+
+/// <summary>
+/// The conformance tests, shared by both transaction modes.
+/// </summary>
+public abstract class RavenDbGrainStorageTestKitTests<TFixture> : GrainStorageTestRunner, IClassFixture<TFixture>
+    where TFixture : RavenDbGrainStorageTestKitTests.Fixture
+{
+    protected RavenDbGrainStorageTestKitTests(TFixture fixture)
         : base(fixture.Storage)
     {
     }
