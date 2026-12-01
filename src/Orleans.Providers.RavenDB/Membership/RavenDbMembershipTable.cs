@@ -139,20 +139,21 @@ public class RavenDbMembershipTable : IMembershipTable
 
         try
         {
-            var tableVersionDocId = GetTableVersionDocId();
-
             using var session = _documentStore!.OpenAsyncSession(_databaseName);
-            var rows = await session.Advanced.AsyncRawQuery<MembershipRow>(GetReadRowQuery())
-                .AddParameter("id", GetDocumentId(key))
+
+            // One query reads the table version and the silo row in one read transaction, so they always match.
+            var results = await session.Advanced.AsyncRawQuery<ReadRowResult>(GetReadRowQuery())
+                .AddParameter("tableId", GetTableVersionDocId())
+                .AddParameter("siloId", GetDocumentId(key))
                 .ToListAsync(cancellationToken);
 
-            // Load the TableVersion separately
-            var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId, cancellationToken);
-            var tableVersion = versionDoc != null
-                ? new TableVersion(versionDoc.Version, session.Advanced.GetChangeVectorFor(versionDoc))
-                : new TableVersion(0, "0"); // Default version if no version document exists
+            // No table version document yet: InsertRow creates it with the first row, so there are no rows either.
+            if (results.Count == 0)
+                return new MembershipTableData([], new TableVersion(0, "0"));
 
-            return new MembershipTableData(ToEntriesWithETags(rows), tableVersion);
+            var result = results[0];
+            var tableVersion = new TableVersion(result.Table.Version, result.TableChangeVector);
+            return new MembershipTableData(result.Row is null ? [] : ToEntriesWithETags([result.Row]), tableVersion);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -452,17 +453,19 @@ public class RavenDbMembershipTable : IMembershipTable
     }
 
     /// <summary>
-    /// Reads one silo by document ID from the collection, not through the index, so a just-inserted row is never missed.
-    /// LINQ can't filter by document ID here (the document has no Id property), so this read is RQL; it returns the same
-    /// fields as <see cref="ToMembershipRow"/>.
+    /// Reads the table version document and one silo document in one query, so both come from one read transaction.
+    /// The silo is loaded by document ID, not through the index, so a just-inserted row is never missed. The silo part
+    /// has the same fields as <see cref="ToMembershipRow"/>.
     /// </summary>
     private string GetReadRowQuery()
     {
         return _readRowQuery ??=
             "declare timeseries latestHeartbeat(m) { from m." + HeartbeatTimeSeries + " select max() } " +
-            $"from '{_documentStore!.Conventions.GetCollectionName(typeof(MembershipEntryDocument))}' as m " +
-            "where id() = $id " +
-            "select { Document: m, ChangeVector: getMetadata(m)['@change-vector'], LatestHeartbeat: latestHeartbeat(m) }";
+            $"from '{_documentStore!.Conventions.GetCollectionName(typeof(TableVersionDocument))}' as t " +
+            "where id() = $tableId " +
+            "load $siloId as m " +
+            "select { Table: t, TableChangeVector: getMetadata(t)['@change-vector'], " +
+            "Row: m ? { Document: m, ChangeVector: getMetadata(m)['@change-vector'], LatestHeartbeat: latestHeartbeat(m) } : null }";
     }
 
     private static List<Tuple<MembershipEntry, string>> ToEntriesWithETags(List<MembershipRow> rows)
@@ -508,6 +511,16 @@ public class RavenDbMembershipTable : IMembershipTable
         public MembershipEntryDocument Document { get; set; } = null!;
         public string ChangeVector { get; set; } = null!;
         public TimeSeriesAggregationResult? LatestHeartbeat { get; set; }
+    }
+
+    /// <summary>
+    /// The result of <see cref="GetReadRowQuery"/>: the table version document and, if it exists, the silo row.
+    /// </summary>
+    private sealed class ReadRowResult
+    {
+        public TableVersionDocument Table { get; set; } = null!;
+        public string TableChangeVector { get; set; } = null!;
+        public MembershipRow? Row { get; set; }
     }
 
     private MembershipEntryDocument ToDocument(MembershipEntry entry)
