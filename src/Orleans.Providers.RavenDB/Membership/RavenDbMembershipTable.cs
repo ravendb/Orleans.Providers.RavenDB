@@ -418,28 +418,53 @@ public class RavenDbMembershipTable : IMembershipTable
         try
         {
             using var session = _documentStore!.OpenAsyncSession(_databaseName);
-            var tableVersionDocId = GetTableVersionDocId();
 
-            var defunctEntries = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
-                .Where(e => e.IAmAliveTime < cutoff.UtcDateTime && e.Status != SiloStatus.Active.ToString())
-                 .Include(x => tableVersionDocId)
+            // Only Dead rows of this cluster and service, and only when everything recorded for the silo (start time,
+            // alive time, suspicion votes) is older than the cutoff.
+            var deadEntries = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
+                .Where(e => e.ClusterId == _clusterId && e.ServiceId == _serviceId && e.Status == SiloStatus.Dead.ToString())
                 .ToListAsync(cancellationToken);
 
-            foreach (var entry in defunctEntries)
+            foreach (var entry in deadEntries)
             {
-                session.Delete(entry);
+                if (GetEffectiveUpdateTime(entry) < cutoff.UtcDateTime)
+                    session.Delete(entry);
             }
 
-            var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId, cancellationToken);
-            versionDoc.Version += 1;
-
+            // Delete a row only if it hasn't changed since it was read. Removing Dead rows leaves the table version
+            // unchanged: no live silo's view of the membership changes.
+            session.Advanced.OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes;
             await session.SaveChangesAsync(cancellationToken);
+        }
+        catch (ConcurrencyException)
+        {
+            // A row changed after it was read, so nothing was deleted. The next cleanup pass reads the rows again.
+            _logger.LogDebug("Cleanup of defunct silo entries lost a concurrent write; nothing was deleted");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error cleaning up defunct silo entries before cutoff={Cutoff}", cutoff);
             throw new OrleansException($"Failed to clean up defunct silo entries before cutoff={cutoff}. Exception={ex}");
         }
+    }
+
+    /// <summary>
+    /// The last time anything was recorded for a silo: its start time, its alive time or a suspicion vote against it.
+    /// </summary>
+    private static DateTime GetEffectiveUpdateTime(MembershipEntryDocument document)
+    {
+        var result = document.StartTime > document.IAmAliveTime ? document.StartTime : document.IAmAliveTime;
+        if (document.SuspectTimes is { } suspectTimes)
+        {
+            foreach (var suspectTime in suspectTimes)
+            {
+                var time = LogFormatter.ParseDate(suspectTime.IAmAliveTime);
+                if (time > result)
+                    result = time;
+            }
+        }
+
+        return result;
     }
 
     /// <summary>
