@@ -1,6 +1,9 @@
 ﻿using System.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 using Orleans.Runtime;
 using Orleans;
+using Orleans.Providers.RavenDb.Configuration;
+using Orleans.Providers.RavenDb.Membership;
 using UnitTests.Infrastructure;
 using Xunit;
 using System.Net;
@@ -82,22 +85,16 @@ namespace UnitTests
         [Fact]
         public async Task MembershipTable_ShouldReadAllEntries()
         {
-            var sw = Stopwatch.StartNew();
-            int initialSilosCount = 0;
-            while (sw.Elapsed < TimeSpan.FromSeconds(30))
+            var cancellationToken = TestContext.Current.CancellationToken;
+
+            var table = new RavenDbMembershipTable(new RavenDbMembershipOptions
             {
-                var grain2 = _fixture.Client.GetGrain<IMembershipTestGrain>("3");
-
-                initialSilosCount = (await grain2.ReadAll()).Members.Count;
-                if (initialSilosCount == 2)
-                    break;
-                
-                await Task.Delay(10);
-            }
-
-            Assert.Equal(2, initialSilosCount);
-
-            var grain = _fixture.Client.GetGrain<IMembershipTestGrain>("3");
+                DocumentStore = _fixture.DocumentStore,
+                DatabaseName = _fixture.TestDatabaseName,
+                ClusterId = "read-all-" + Guid.NewGuid().ToString("N"),
+                WaitForIndexesAfterSaveChanges = true
+            }, NullLogger<RavenDbMembershipTable>.Instance);
+            await table.InitializeMembershipTableAsync(true, cancellationToken);
 
             // Insert multiple entries
             var entry1 = new MembershipEntry
@@ -122,17 +119,18 @@ namespace UnitTests
                 IAmAliveTime = DateTime.UtcNow
             };
 
-            var data = await grain.ReadAll();
+            var data = await table.ReadAllAsync(cancellationToken);
+            Assert.Empty(data.Members);
             var nextVersion = data.Version.Next();
 
-            await grain.InsertRow(entry1, nextVersion);
-            await grain.InsertRow(entry2, nextVersion.Next());
+            Assert.True(await table.InsertRowAsync(entry1, nextVersion, cancellationToken));
+            Assert.True(await table.InsertRowAsync(entry2, nextVersion.Next(), cancellationToken));
 
             // Read all entries
-            var result = await grain.ReadAll();
+            var result = await table.ReadAllAsync(cancellationToken);
 
             Assert.NotNull(result);
-            Assert.Equal(initialSilosCount + 2, result.Members.Count);
+            Assert.Equal(2, result.Members.Count);
 
             Assert.Contains(result.Members, m => m.Item1.SiloName == "Silo1");
             Assert.Contains(result.Members, m => m.Item1.SiloName == "Silo2");
@@ -207,9 +205,19 @@ namespace UnitTests
         [Fact]
         public async Task MembershipTable_ShouldDeleteClusterEntries()
         {
-            var grain = _fixture.Client.GetGrain<IMembershipTestGrain>("6");
-            if (grain != null)
-                return;
+            var cancellationToken = TestContext.Current.CancellationToken;
+
+            // A membership table of its own (a new ClusterId): deleting its entries must not touch the test cluster's
+            // own rows, which the running silos and the other tests use.
+            var clusterId = "delete-" + Guid.NewGuid().ToString("N");
+            var table = new RavenDbMembershipTable(new RavenDbMembershipOptions
+            {
+                DocumentStore = _fixture.DocumentStore,
+                DatabaseName = _fixture.TestDatabaseName,
+                ClusterId = clusterId,
+                WaitForIndexesAfterSaveChanges = true
+            }, NullLogger<RavenDbMembershipTable>.Instance);
+            await table.InitializeMembershipTableAsync(true, cancellationToken);
 
             var entry1 = new MembershipEntry
             {
@@ -233,20 +241,50 @@ namespace UnitTests
                 IAmAliveTime = DateTime.UtcNow
             };
 
-            var tableVersion = new TableVersion(1, "etag1");
-            await grain.InsertRow(entry1, tableVersion);
-            await grain.InsertRow(entry2, tableVersion);
+            var tableVersion = (await table.ReadAllAsync(cancellationToken)).Version.Next();
+            Assert.True(await table.InsertRowAsync(entry1, tableVersion, cancellationToken));
+            Assert.True(await table.InsertRowAsync(entry2, tableVersion.Next(), cancellationToken));
+            Assert.Equal(2, (await table.ReadAllAsync(cancellationToken)).Members.Count);
 
             // Delete cluster entries
-            await grain.DeleteMembershipTableEntries(RavenDbMembershipFixture.ClusterId);
+            await table.DeleteMembershipTableEntriesAsync(clusterId, cancellationToken);
 
             // Verify entries are deleted
-            var result1 = await grain.ReadRow(entry1.SiloAddress);
-            var result2 = await grain.ReadRow(entry2.SiloAddress);
+            var result1 = await table.ReadRowAsync(entry1.SiloAddress, cancellationToken);
+            var result2 = await table.ReadRowAsync(entry2.SiloAddress, cancellationToken);
 
             Assert.Empty(result1.Members);
             Assert.Empty(result2.Members);
+            Assert.Empty((await table.ReadAllAsync(cancellationToken)).Members);
         }
 
+        [Fact]
+        public async Task MembershipTable_ContainsTheTestClusterSilosAsActive()
+        {
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var siloAddresses = _fixture.HostedCluster.Silos.Select(silo => silo.SiloAddress).ToList();
+            Assert.Equal(2, siloAddresses.Count);
+
+            // The silos write their own rows while they start, so wait until both are there as Active. Look for their
+            // addresses, so rows that other tests in this class insert don't matter.
+            var grain = _fixture.Client.GetGrain<IMembershipTestGrain>("registration");
+            var stopwatch = Stopwatch.StartNew();
+            MembershipTableData data;
+            do
+            {
+                data = await grain.ReadAll();
+                if (siloAddresses.All(address => IsActive(data, address)))
+                    break;
+
+                await Task.Delay(TimeSpan.FromMilliseconds(100), cancellationToken);
+            }
+            while (stopwatch.Elapsed < TimeSpan.FromSeconds(30));
+
+            foreach (var address in siloAddresses)
+                Assert.True(IsActive(data, address), $"Silo {address} is not in the membership table as Active.");
+        }
+
+        private static bool IsActive(MembershipTableData data, SiloAddress address)
+            => data.Members.Any(member => member.Item1.SiloAddress.Equals(address) && member.Item1.Status == SiloStatus.Active);
     }
 }

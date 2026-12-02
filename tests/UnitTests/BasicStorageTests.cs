@@ -346,9 +346,9 @@ namespace UnitTests
             var inventoryGrain = _fixture.Client.GetGrain<IInventoryGrain>("shop");
             var products = await inventoryGrain.GetAllProductsAsync();
 
-            Assert.Single(products);
+            var product = Assert.Single(products, p => p.Id == productDetails.Id);
 
-            var productGrain = _fixture.Client.GetGrain<IProductGrain>(products.Single().Id);
+            var productGrain = _fixture.Client.GetGrain<IProductGrain>(product.Id);
             var retrievedProduct = await productGrain.GetProduct();
             Assert.NotNull(retrievedProduct);
             Assert.Equal("Laptop", retrievedProduct.Name);
