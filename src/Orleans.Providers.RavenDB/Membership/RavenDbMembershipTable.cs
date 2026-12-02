@@ -35,6 +35,9 @@ public class RavenDbMembershipTable : IMembershipTable
     // in the same save as the document.
     private const string HeartbeatTimeSeries = "IAmAlive";
 
+    // How many times ReadAll retries when a write lands between its reads (the same limit as Orleans' Cosmos provider).
+    private const int MaxReadAllAttempts = 5;
+
     // Projects each silo document with its change vector and its latest heartbeat, so a read needs one request.
     private static readonly Expression<Func<MembershipEntryDocument, MembershipRow>> ToMembershipRow = m => new MembershipRow
     {
@@ -175,24 +178,32 @@ public class RavenDbMembershipTable : IMembershipTable
 
         try
         {
-            using var session = _documentStore!.OpenAsyncSession(_databaseName);
+            // The rows come from an index query and the table version from a separate load, so a write can land
+            // between them. Every insert and update changes the table version document in the same transaction as
+            // its row, so the rows match the table version when the version is the same before and after the query.
+            for (var attempt = 0; attempt < MaxReadAllAttempts; attempt++)
+            {
+                var before = await ReadTableVersionAsync(cancellationToken);
 
-            var tableVersionDocId = GetTableVersionDocId();
+                List<MembershipRow> rows;
+                using (var session = _documentStore!.OpenAsyncSession(_databaseName))
+                {
+                    // The index must include every write made before the query, or a row written before the first
+                    // version read could be missing.
+                    rows = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
+                        .Customize(x => x.WaitForNonStaleResults())
+                        .Where(m => m.ClusterId == _clusterId && m.ServiceId == _serviceId)
+                        .Select(ToMembershipRow)
+                        .ToListAsync(cancellationToken);
+                }
 
-            var rows = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
-                .Where(m => m.ClusterId == _clusterId && m.ServiceId == _serviceId)
-                .Select(ToMembershipRow)
-                .ToListAsync(cancellationToken);
+                var after = await ReadTableVersionAsync(cancellationToken);
+                if (before.VersionEtag == after.VersionEtag)
+                    return new MembershipTableData(ToEntriesWithETags(rows), after);
+            }
 
-            var entriesWithETags = ToEntriesWithETags(rows);
-
-            // Load the global table version
-            var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId, cancellationToken);
-            var tableVersion = versionDoc != null
-                ? new TableVersion(versionDoc.Version, session.Advanced.GetChangeVectorFor(versionDoc))
-                : new TableVersion(0, "0"); // Default if no version doc exists
-
-            return new MembershipTableData(entriesWithETags, tableVersion);
+            throw new OrleansException(
+                $"Unable to read a consistent membership view for ClusterId={_clusterId} after {MaxReadAllAttempts} attempts.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -518,6 +529,19 @@ public class RavenDbMembershipTable : IMembershipTable
             "load $siloId as m " +
             "select { Table: t, TableChangeVector: getMetadata(t)['@change-vector'], " +
             "Row: m ? { Document: m, ChangeVector: getMetadata(m)['@change-vector'], LatestHeartbeat: latestHeartbeat(m) } : null }";
+    }
+
+    /// <summary>
+    /// Reads the table version in its own session, so each call gets the current version from the server
+    /// instead of the copy a session already tracks.
+    /// </summary>
+    private async Task<TableVersion> ReadTableVersionAsync(CancellationToken cancellationToken)
+    {
+        using var session = _documentStore!.OpenAsyncSession(_databaseName);
+        var versionDoc = await session.LoadAsync<TableVersionDocument>(GetTableVersionDocId(), cancellationToken);
+        return versionDoc != null
+            ? new TableVersion(versionDoc.Version, session.Advanced.GetChangeVectorFor(versionDoc))
+            : new TableVersion(0, "0"); // Default if no version doc exists
     }
 
     private static List<Tuple<MembershipEntry, string>> ToEntriesWithETags(List<MembershipRow> rows)
