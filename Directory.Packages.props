@@ -44,7 +44,5 @@
     <PackageVersion Include="RavenDB.Embedded" Version="7.2.9" />
 
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3" />
-
-    <PackageVersion Include="OrleansDashboard" Version="8.2.0" />
   </ItemGroup>
 </Project>
