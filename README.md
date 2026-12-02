@@ -90,6 +90,8 @@ var client = Host.CreateDefaultBuilder(args)
 - A silo uses Orleans' `ClusterOptions.ClusterId` unless `ClusterId` is set on the provider's options; a client must set it.
 - When several services share one database, set the same `ServiceId` on their silos and clients.
 - A grain write or clear with a stale ETag throws `InconsistentStateException`.
+- Membership doesn't support sharded databases.
+- When upgrading from 1.0.x, stop all old silos before starting 10.4.2 silos: the two versions record silo heartbeats differently.
 
 ---
 
