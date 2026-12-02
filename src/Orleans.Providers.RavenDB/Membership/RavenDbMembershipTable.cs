@@ -420,20 +420,20 @@ public class RavenDbMembershipTable : IMembershipTable
             using var session = _documentStore!.OpenAsyncSession(_databaseName);
 
             // Only Dead rows of this cluster and service, and only when everything recorded for the silo (start time,
-            // alive time, suspicion votes) is older than the cutoff.
-            var deadEntries = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
+            // alive time, latest heartbeat, suspicion votes) is older than the cutoff.
+            var deadRows = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
                 .Where(e => e.ClusterId == _clusterId && e.ServiceId == _serviceId && e.Status == SiloStatus.Dead.ToString())
+                .Select(ToMembershipRow)
                 .ToListAsync(cancellationToken);
 
-            foreach (var entry in deadEntries)
+            foreach (var row in deadRows)
             {
-                if (GetEffectiveUpdateTime(entry) < cutoff.UtcDateTime)
-                    session.Delete(entry);
+                // The change vector makes the delete fail if the row changed since it was read.
+                if (GetEffectiveUpdateTime(row.Document, GetLatestHeartbeat(row)) < cutoff.UtcDateTime)
+                    session.Delete(GetDocumentId(SiloAddress.FromParsableString(row.Document.SiloAddress)), row.ChangeVector);
             }
 
-            // Delete a row only if it hasn't changed since it was read. Removing Dead rows leaves the table version
-            // unchanged: no live silo's view of the membership changes.
-            session.Advanced.OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes;
+            // Removing Dead rows leaves the table version unchanged: no live silo's view of the membership changes.
             await session.SaveChangesAsync(cancellationToken);
         }
         catch (ConcurrencyException)
@@ -449,11 +449,15 @@ public class RavenDbMembershipTable : IMembershipTable
     }
 
     /// <summary>
-    /// The last time anything was recorded for a silo: its start time, its alive time or a suspicion vote against it.
+    /// The last time anything was recorded for a silo: its start time, its alive time, its latest heartbeat or a
+    /// suspicion vote against it.
     /// </summary>
-    private static DateTime GetEffectiveUpdateTime(MembershipEntryDocument document)
+    private static DateTime GetEffectiveUpdateTime(MembershipEntryDocument document, DateTime? latestHeartbeat)
     {
         var result = document.StartTime > document.IAmAliveTime ? document.StartTime : document.IAmAliveTime;
+        if (latestHeartbeat > result)
+            result = latestHeartbeat.Value;
+
         if (document.SuspectTimes is { } suspectTimes)
         {
             foreach (var suspectTime in suspectTimes)

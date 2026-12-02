@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
+using System.Net;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Orleans;
@@ -10,6 +11,7 @@ using Orleans.Configuration;
 using Orleans.Messaging;
 using Orleans.Providers.RavenDb.Configuration;
 using Orleans.Providers.RavenDb.Membership;
+using Orleans.Runtime;
 using Raven.Client.Documents;
 using TestExtensions;
 using UnitTests;
@@ -171,5 +173,42 @@ public class RavenDbMembershipTableTests : MembershipTableTestsBase, IClassFixtu
         Assert.True(awaitsQuery,
             "DeleteMembershipTableEntries must await the membership query. Blocking on Task.Result "
             + "occupies an Orleans scheduler thread for the duration of a network round trip and can deadlock the silo.");
+    }
+
+    [Fact]
+    public async Task CleanupDefunctSiloEntries_KeepsDeadRowWithRecentHeartbeat()
+    {
+        // Heartbeats are stored outside the silo document, so cleanup must count them: a Dead silo whose document was
+        // written long ago but whose latest heartbeat is recent is not old enough to remove.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var table = new RavenDbMembershipTable(new RavenDbMembershipOptions
+        {
+            DocumentStore = _ravenDbFixture.DocumentStore,
+            DatabaseName = _ravenDbFixture.TestDatabaseName,
+            ClusterId = "cleanup-heartbeat-" + Guid.NewGuid().ToString("N"),
+            WaitForIndexesAfterSaveChanges = true
+        }, NullLogger<RavenDbMembershipTable>.Instance);
+        await table.InitializeMembershipTableAsync(true, cancellationToken);
+
+        var now = DateTime.UtcNow;
+        var dead = new MembershipEntry
+        {
+            SiloAddress = SiloAddress.New(new IPEndPoint(IPAddress.Loopback, 30500), 1),
+            SiloName = "dead-silo",
+            HostName = "localhost",
+            Status = SiloStatus.Dead,
+            StartTime = now.AddHours(-3),
+            IAmAliveTime = now.AddHours(-3)
+        };
+        Assert.True(await table.InsertRowAsync(dead, (await table.ReadAllAsync(cancellationToken)).Version.Next(), cancellationToken));
+        await table.UpdateIAmAliveAsync(new MembershipEntry { SiloAddress = dead.SiloAddress, IAmAliveTime = now.AddMinutes(-5) }, cancellationToken);
+
+        // The document's times are before this cutoff, but the latest heartbeat isn't.
+        await table.CleanupDefunctSiloEntriesAsync(now.AddHours(-1), cancellationToken);
+        Assert.Single((await table.ReadAllAsync(cancellationToken)).Members);
+
+        // Everything is before this cutoff.
+        await table.CleanupDefunctSiloEntriesAsync(now, cancellationToken);
+        Assert.Empty((await table.ReadAllAsync(cancellationToken)).Members);
     }
 }
