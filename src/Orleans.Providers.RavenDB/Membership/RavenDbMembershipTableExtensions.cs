@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Orleans.Configuration;
 using Orleans.Providers.RavenDb.Configuration;
 using Raven.Client.Documents;
 
@@ -21,7 +22,8 @@ public static class RavenDbMembershipTableExtensions
         return builder.ConfigureServices(services =>
         {
             services.AddOptions<RavenDbMembershipOptions>()
-                .Configure(configureOptions);
+                .Configure(configureOptions)
+                .PostConfigure<IOptions<ClusterOptions>>(UseClusterIdFromClusterOptions);
 
             services.AddSingleton(sp => sp.GetRequiredService<IOptions<RavenDbMembershipOptions>>().Value);
 
@@ -45,11 +47,20 @@ public static class RavenDbMembershipTableExtensions
                 {
                     o.DocumentStore = documentStore;
                     configureOptions?.Invoke(o);
-                });
+                })
+                .PostConfigure<IOptions<ClusterOptions>>(UseClusterIdFromClusterOptions);
 
             services.AddSingleton(sp => sp.GetRequiredService<IOptions<RavenDbMembershipOptions>>().Value);
 
             services.AddSingleton<IMembershipTable, RavenDbMembershipTable>();
         });
+    }
+
+    // Without a ClusterId of its own, the membership table uses the cluster ID Orleans is configured with, like Orleans'
+    // other membership providers do.
+    private static void UseClusterIdFromClusterOptions(RavenDbMembershipOptions options, IOptions<ClusterOptions> clusterOptions)
+    {
+        if (string.IsNullOrWhiteSpace(options.ClusterId))
+            options.ClusterId = clusterOptions.Value.ClusterId;
     }
 }

@@ -1,6 +1,11 @@
 ﻿using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Orleans;
+using Orleans.Configuration;
+using Orleans.Hosting;
 using Orleans.Providers.RavenDb.Configuration;
 using Orleans.Providers.RavenDb.Membership;
 using Orleans.Runtime;
@@ -89,6 +94,39 @@ namespace UnitTests
                 var membershipDocs = await session.Query<MembershipEntryDocument>().ToListAsync();
                 Assert.Equal(2, membershipDocs.Count);
             }
+        }
+
+        [Fact]
+        public void SiloMembership_WithoutClusterId_UsesClusterOptionsClusterId()
+        {
+            var options = GetSiloMembershipOptions(clusterOptionsClusterId: "cluster-from-orleans", providerClusterId: null);
+
+            Assert.Equal("cluster-from-orleans", options.ClusterId);
+        }
+
+        [Fact]
+        public void SiloMembership_WithClusterId_KeepsItsOwnClusterId()
+        {
+            var options = GetSiloMembershipOptions(clusterOptionsClusterId: "cluster-from-orleans", providerClusterId: "cluster-from-provider");
+
+            Assert.Equal("cluster-from-provider", options.ClusterId);
+        }
+
+        private static RavenDbMembershipOptions GetSiloMembershipOptions(string clusterOptionsClusterId, string? providerClusterId)
+        {
+            // The host is only built to resolve the options; it isn't started, so no server is needed.
+            using var host = Host.CreateDefaultBuilder()
+                .UseOrleans((_, siloBuilder) => siloBuilder
+                    .Configure<ClusterOptions>(o => o.ClusterId = clusterOptionsClusterId)
+                    .UseRavenDbMembershipTable(o =>
+                    {
+                        o.Urls = new[] { "http://localhost:8080" };
+                        o.DatabaseName = "unused";
+                        o.ClusterId = providerClusterId;
+                    }))
+                .Build();
+
+            return host.Services.GetRequiredService<IOptions<RavenDbMembershipOptions>>().Value;
         }
     }
 }
