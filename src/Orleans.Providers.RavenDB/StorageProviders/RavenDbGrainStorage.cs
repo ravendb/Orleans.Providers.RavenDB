@@ -191,7 +191,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                 string key = GetKey<T>(stateName, grainId);
 
                 // Delete only if the document is still at the ETag the grain holds, so a stale activation can't delete
-                // newer state. A null ETag deletes without a check, as before.
+                // newer state. A null ETag deletes without a check.
                 if (_transactionMode == TransactionMode.SingleNode)
                 {
                     session.Delete(key, grainState.ETag);
