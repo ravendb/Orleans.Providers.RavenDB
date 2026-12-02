@@ -30,9 +30,10 @@ namespace UnitTests
         [Fact]
         public async Task MembershipTable_ShouldWriteAndReadEntry()
         {
-            var grain = _fixture.Client.GetGrain<IMembershipTestGrain>("1");
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var table = await CreateOwnTableAsync($"write-read-{Guid.NewGuid():N}", cancellationToken);
 
-            var currentData = await grain.ReadAll();
+            var currentData = await table.ReadAllAsync(cancellationToken);
             var nextVersion = currentData.Version.Next();
 
             var entry = new MembershipEntry
@@ -46,11 +47,11 @@ namespace UnitTests
                 IAmAliveTime = DateTime.UtcNow
             };
 
-            var inserted = await grain.InsertRow(entry, nextVersion);
+            var inserted = await table.InsertRowAsync(entry, nextVersion, cancellationToken);
 
             Assert.True(inserted);
 
-            var result = await grain.ReadRow(entry.SiloAddress);
+            var result = await table.ReadRowAsync(entry.SiloAddress, cancellationToken);
 
             Assert.NotNull(result);
             Assert.Single(result.Members);
@@ -60,7 +61,8 @@ namespace UnitTests
         [Fact]
         public async Task MembershipTable_ShouldCleanupDefunctEntries()
         {
-            var grain = _fixture.Client.GetGrain<IMembershipTestGrain>("2");
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var table = await CreateOwnTableAsync($"cleanup-{Guid.NewGuid():N}", cancellationToken);
 
             var entry = new MembershipEntry
             {
@@ -73,12 +75,12 @@ namespace UnitTests
                 IAmAliveTime = DateTime.UtcNow.AddDays(-1)
             };
 
-            var tableVersion = (await grain.ReadAll()).Version.Next();
-            Assert.True(await grain.InsertRow(entry, tableVersion));
+            var tableVersion = (await table.ReadAllAsync(cancellationToken)).Version.Next();
+            Assert.True(await table.InsertRowAsync(entry, tableVersion, cancellationToken));
 
-            await grain.CleanupDefunctSiloEntries(DateTimeOffset.UtcNow.AddDays(-1));
+            await table.CleanupDefunctSiloEntriesAsync(DateTimeOffset.UtcNow.AddDays(-1), cancellationToken);
 
-            var result = await grain.ReadRow(entry.SiloAddress);
+            var result = await table.ReadRowAsync(entry.SiloAddress, cancellationToken);
             Assert.Empty(result.Members); // Entry should be cleaned up
         }
 
@@ -86,15 +88,7 @@ namespace UnitTests
         public async Task MembershipTable_ShouldReadAllEntries()
         {
             var cancellationToken = TestContext.Current.CancellationToken;
-
-            var table = new RavenDbMembershipTable(new RavenDbMembershipOptions
-            {
-                DocumentStore = _fixture.DocumentStore,
-                DatabaseName = _fixture.TestDatabaseName,
-                ClusterId = "read-all-" + Guid.NewGuid().ToString("N"),
-                WaitForIndexesAfterSaveChanges = true
-            }, NullLogger<RavenDbMembershipTable>.Instance);
-            await table.InitializeMembershipTableAsync(true, cancellationToken);
+            var table = await CreateOwnTableAsync($"read-all-{Guid.NewGuid():N}", cancellationToken);
 
             // Insert multiple entries
             var entry1 = new MembershipEntry
@@ -139,7 +133,8 @@ namespace UnitTests
         [Fact]
         public async Task MembershipTable_ShouldUpdateEntry()
         {
-            var grain = _fixture.Client.GetGrain<IMembershipTestGrain>("4");
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var table = await CreateOwnTableAsync($"update-{Guid.NewGuid():N}", cancellationToken);
 
             var entry = new MembershipEntry
             {
@@ -152,23 +147,23 @@ namespace UnitTests
                 IAmAliveTime = DateTime.UtcNow
             };
 
-            var currentData = await grain.ReadAll();
+            var currentData = await table.ReadAllAsync(cancellationToken);
             var nextVersion = currentData.Version.Next();
 
-            Assert.True(await grain.InsertRow(entry, nextVersion));
+            Assert.True(await table.InsertRowAsync(entry, nextVersion, cancellationToken));
 
             // Update entry
             entry.Status = SiloStatus.ShuttingDown;
             entry.ProxyPort = 6000;
-            var readRow = await grain.ReadRow(entry.SiloAddress);
+            var readRow = await table.ReadRowAsync(entry.SiloAddress, cancellationToken);
             var etag = readRow.Members[0].Item2;
 
-            var updated = await grain.UpdateRow(entry, etag, readRow.Version.Next());
+            var updated = await table.UpdateRowAsync(entry, etag, readRow.Version.Next(), cancellationToken);
 
             Assert.True(updated);
 
             // Read back updated entry
-            var result = await grain.ReadRow(entry.SiloAddress);
+            var result = await table.ReadRowAsync(entry.SiloAddress, cancellationToken);
 
             Assert.NotNull(result);
             Assert.Single(result.Members);
@@ -180,7 +175,8 @@ namespace UnitTests
         [Fact]
         public async Task MembershipTable_ShouldHandleConcurrency()
         {
-            var grain = _fixture.Client.GetGrain<IMembershipTestGrain>("5");
+            var cancellationToken = TestContext.Current.CancellationToken;
+            var table = await CreateOwnTableAsync($"concurrency-{Guid.NewGuid():N}", cancellationToken);
 
             var entry = new MembershipEntry
             {
@@ -193,12 +189,12 @@ namespace UnitTests
                 IAmAliveTime = DateTime.UtcNow
             };
 
-            var tableVersion = (await grain.ReadAll()).Version.Next();
-            Assert.True(await grain.InsertRow(entry, tableVersion));
+            var tableVersion = (await table.ReadAllAsync(cancellationToken)).Version.Next();
+            Assert.True(await table.InsertRowAsync(entry, tableVersion, cancellationToken));
 
             // Try updating with an incorrect row ETag; the table version is the current one, so only the row ETag is wrong
-            var currentTableVersion = (await grain.ReadRow(entry.SiloAddress)).Version;
-            var updated = await grain.UpdateRow(entry, "wrong-etag", currentTableVersion.Next());
+            var currentTableVersion = (await table.ReadRowAsync(entry.SiloAddress, cancellationToken)).Version;
+            var updated = await table.UpdateRowAsync(entry, "wrong-etag", currentTableVersion.Next(), cancellationToken);
 
             Assert.False(updated); // Update should fail due to incorrect ETag
         }
@@ -208,17 +204,9 @@ namespace UnitTests
         {
             var cancellationToken = TestContext.Current.CancellationToken;
 
-            // A membership table of its own (a new ClusterId): deleting its entries must not touch the test cluster's
-            // own rows, which the running silos and the other tests use.
-            var clusterId = "delete-" + Guid.NewGuid().ToString("N");
-            var table = new RavenDbMembershipTable(new RavenDbMembershipOptions
-            {
-                DocumentStore = _fixture.DocumentStore,
-                DatabaseName = _fixture.TestDatabaseName,
-                ClusterId = clusterId,
-                WaitForIndexesAfterSaveChanges = true
-            }, NullLogger<RavenDbMembershipTable>.Instance);
-            await table.InitializeMembershipTableAsync(true, cancellationToken);
+            // Deleting this table's entries must not touch the test cluster's own rows, which the running silos use.
+            var clusterId = $"delete-{Guid.NewGuid():N}";
+            var table = await CreateOwnTableAsync(clusterId, cancellationToken);
 
             var entry1 = new MembershipEntry
             {
@@ -287,5 +275,20 @@ namespace UnitTests
 
         private static bool IsActive(MembershipTableData data, SiloAddress address)
             => data.Members.Any(member => member.Item1.SiloAddress.Equals(address) && member.Item1.Status == SiloStatus.Active);
+
+        // A membership table of its own (a new ClusterId) in the fixture's database, so a test doesn't share rows or the table
+        // version with the running test cluster: its silos probe and vote on Active rows, which changes the table version.
+        private async Task<RavenDbMembershipTable> CreateOwnTableAsync(string clusterId, CancellationToken cancellationToken)
+        {
+            var table = new RavenDbMembershipTable(new RavenDbMembershipOptions
+            {
+                DocumentStore = _fixture.DocumentStore,
+                DatabaseName = _fixture.TestDatabaseName,
+                ClusterId = clusterId,
+                WaitForIndexesAfterSaveChanges = true
+            }, NullLogger<RavenDbMembershipTable>.Instance);
+            await table.InitializeMembershipTableAsync(true, cancellationToken);
+            return table;
+        }
     }
 }
