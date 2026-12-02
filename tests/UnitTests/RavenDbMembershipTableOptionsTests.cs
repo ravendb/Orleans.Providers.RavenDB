@@ -96,34 +96,47 @@ namespace UnitTests
             }
         }
 
-        [Fact]
-        public void SiloMembership_WithoutClusterId_UsesClusterOptionsClusterId()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SiloMembership_WithoutClusterId_UsesClusterOptionsClusterId(bool withDocumentStore)
         {
-            var options = GetSiloMembershipOptions(clusterOptionsClusterId: "cluster-from-orleans", providerClusterId: null);
+            var options = GetSiloMembershipOptions(withDocumentStore, clusterOptionsClusterId: "cluster-from-orleans", providerClusterId: null);
 
             Assert.Equal("cluster-from-orleans", options.ClusterId);
         }
 
-        [Fact]
-        public void SiloMembership_WithClusterId_KeepsItsOwnClusterId()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SiloMembership_WithClusterId_KeepsItsOwnClusterId(bool withDocumentStore)
         {
-            var options = GetSiloMembershipOptions(clusterOptionsClusterId: "cluster-from-orleans", providerClusterId: "cluster-from-provider");
+            var options = GetSiloMembershipOptions(withDocumentStore, clusterOptionsClusterId: "cluster-from-orleans", providerClusterId: "cluster-from-provider");
 
             Assert.Equal("cluster-from-provider", options.ClusterId);
         }
 
-        private static RavenDbMembershipOptions GetSiloMembershipOptions(string clusterOptionsClusterId, string? providerClusterId)
+        private static RavenDbMembershipOptions GetSiloMembershipOptions(bool withDocumentStore, string clusterOptionsClusterId, string? providerClusterId)
         {
-            // The host is only built to resolve the options; it isn't started, so no server is needed.
+            void Configure(RavenDbMembershipOptions o)
+            {
+                o.Urls = new[] { "http://localhost:8080" };
+                o.DatabaseName = "unused";
+                o.ClusterId = providerClusterId;
+            }
+
+            // The host is only built to resolve the options; it isn't started, so no server is needed, and the document
+            // store is never initialized.
+            using var documentStore = new DocumentStore();
             using var host = Host.CreateDefaultBuilder()
-                .UseOrleans((_, siloBuilder) => siloBuilder
-                    .Configure<ClusterOptions>(o => o.ClusterId = clusterOptionsClusterId)
-                    .UseRavenDbMembershipTable(o =>
-                    {
-                        o.Urls = new[] { "http://localhost:8080" };
-                        o.DatabaseName = "unused";
-                        o.ClusterId = providerClusterId;
-                    }))
+                .UseOrleans((_, siloBuilder) =>
+                {
+                    siloBuilder.Configure<ClusterOptions>(o => o.ClusterId = clusterOptionsClusterId);
+                    if (withDocumentStore)
+                        siloBuilder.UseRavenDbMembershipTable(documentStore, Configure);
+                    else
+                        siloBuilder.UseRavenDbMembershipTable(Configure);
+                })
                 .Build();
 
             return host.Services.GetRequiredService<IOptions<RavenDbMembershipOptions>>().Value;
