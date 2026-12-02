@@ -211,4 +211,45 @@ public class RavenDbMembershipTableTests : MembershipTableTestsBase, IClassFixtu
         await table.CleanupDefunctSiloEntriesAsync(now, cancellationToken);
         Assert.Empty((await table.ReadAllAsync(cancellationToken)).Members);
     }
+
+    [Fact]
+    public async Task DeleteMembershipTableEntries_KeepsOtherServiceWithSameClusterId()
+    {
+        // Two services share one database and one ClusterId. Deleting the cluster in one service must not touch the other.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clusterId = "shared-cluster-" + Guid.NewGuid().ToString("N");
+
+        async Task<RavenDbMembershipTable> CreateTableWithOneSilo(string serviceId, int port)
+        {
+            var table = new RavenDbMembershipTable(new RavenDbMembershipOptions
+            {
+                DocumentStore = _ravenDbFixture.DocumentStore,
+                DatabaseName = _ravenDbFixture.TestDatabaseName,
+                ClusterId = clusterId,
+                ServiceId = serviceId,
+                WaitForIndexesAfterSaveChanges = true
+            }, NullLogger<RavenDbMembershipTable>.Instance);
+            await table.InitializeMembershipTableAsync(true, cancellationToken);
+
+            var entry = new MembershipEntry
+            {
+                SiloAddress = SiloAddress.New(new IPEndPoint(IPAddress.Loopback, port), 1),
+                SiloName = serviceId,
+                HostName = "localhost",
+                Status = SiloStatus.Active,
+                StartTime = DateTime.UtcNow,
+                IAmAliveTime = DateTime.UtcNow
+            };
+            Assert.True(await table.InsertRowAsync(entry, (await table.ReadAllAsync(cancellationToken)).Version.Next(), cancellationToken));
+            return table;
+        }
+
+        var serviceA = await CreateTableWithOneSilo("service-a", 30601);
+        var serviceB = await CreateTableWithOneSilo("service-b", 30602);
+
+        await serviceA.DeleteMembershipTableEntriesAsync(clusterId, cancellationToken);
+
+        Assert.Empty((await serviceA.ReadAllAsync(cancellationToken)).Members);
+        Assert.Single((await serviceB.ReadAllAsync(cancellationToken)).Members);
+    }
 }
