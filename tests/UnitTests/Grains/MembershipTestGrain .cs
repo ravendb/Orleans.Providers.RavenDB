@@ -12,11 +12,7 @@ public class MembershipTestGrain : Grain, IMembershipTestGrain
         _membershipTable = membershipTable;
     }
 
-    public Task InitializeMembershipTable(bool tryInitTable)
-    {
-        _membershipTable.InitializeMembershipTableAsync(tryInitTable);
-        return Task.CompletedTask;
-    }
+    public Task InitializeMembershipTable(bool tryInitTable) => _membershipTable.InitializeMembershipTableAsync(tryInitTable);
 
     public Task<bool> InsertRow(MembershipEntry entry, TableVersion tableVersion)
     {
