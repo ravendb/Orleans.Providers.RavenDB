@@ -252,4 +252,60 @@ public class RavenDbMembershipTableTests : MembershipTableTestsBase, IClassFixtu
         Assert.Empty((await serviceA.ReadAllAsync(cancellationToken)).Members);
         Assert.Single((await serviceB.ReadAllAsync(cancellationToken)).Members);
     }
+
+    [Fact]
+    public async Task GetGateways_WithServiceId_ReturnsOnlyThatServicesGateways()
+    {
+        // Two services share one database and one ClusterId. A client that sets a ServiceId gets only that service's
+        // gateways; a client without one keeps the ClusterId-only behavior.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var clusterId = "shared-gateways-" + Guid.NewGuid().ToString("N");
+
+        async Task InsertGateway(string serviceId, int port)
+        {
+            var table = new RavenDbMembershipTable(new RavenDbMembershipOptions
+            {
+                DocumentStore = _ravenDbFixture.DocumentStore,
+                DatabaseName = _ravenDbFixture.TestDatabaseName,
+                ClusterId = clusterId,
+                ServiceId = serviceId,
+                WaitForIndexesAfterSaveChanges = true
+            }, NullLogger<RavenDbMembershipTable>.Instance);
+            await table.InitializeMembershipTableAsync(true, cancellationToken);
+
+            var entry = new MembershipEntry
+            {
+                SiloAddress = SiloAddress.New(new IPEndPoint(IPAddress.Loopback, port), 1),
+                SiloName = serviceId,
+                HostName = "localhost",
+                Status = SiloStatus.Active,
+                ProxyPort = port + 1000,
+                StartTime = DateTime.UtcNow,
+                IAmAliveTime = DateTime.UtcNow
+            };
+            Assert.True(await table.InsertRowAsync(entry, (await table.ReadAllAsync(cancellationToken)).Version.Next(), cancellationToken));
+        }
+
+        async Task<IList<Uri>> GetGateways(string? serviceId)
+        {
+            var provider = new RavenDbGatewayListProvider(Options.Create(new RavenDbMembershipOptions
+            {
+                DocumentStore = _ravenDbFixture.DocumentStore,
+                DatabaseName = _ravenDbFixture.TestDatabaseName,
+                ClusterId = clusterId,
+                ServiceId = serviceId
+            }), NullLogger<RavenDbGatewayListProvider>.Instance);
+            await provider.InitializeGatewayListProviderAsync(cancellationToken);
+            return await provider.GetGatewaysAsync(cancellationToken);
+        }
+
+        await InsertGateway("service-a", 30701);
+        await InsertGateway("service-b", 30702);
+
+        var serviceAGateways = await GetGateways("service-a");
+        Assert.Equal(31701, Assert.Single(serviceAGateways).Port);
+
+        // Without a ServiceId the client sees both services, as before.
+        Assert.Equal(2, (await GetGateways(null)).Count);
+    }
 }

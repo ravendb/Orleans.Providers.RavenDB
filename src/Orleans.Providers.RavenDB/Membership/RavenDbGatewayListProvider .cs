@@ -83,9 +83,15 @@ public class RavenDbGatewayListProvider : IGatewayListProvider
         try
         {
             using var session = _documentStore!.OpenAsyncSession(_options.DatabaseName);
-            var gateways = await session.Query<MembershipEntryDocument, RavenDbMembershipTable.MembershipByClusterIdAliveTimeStatusAndPort>()
-                .Where(entry => entry.ClusterId == _options.ClusterId && entry.Status == SiloStatus.Active.ToString() && entry.ProxyPort > 0)
-                .ToListAsync(cancellationToken);
+            var query = session.Query<MembershipEntryDocument, RavenDbMembershipTable.MembershipByClusterIdAliveTimeStatusAndPort>()
+                .Where(entry => entry.ClusterId == _options.ClusterId && entry.Status == SiloStatus.Active.ToString() && entry.ProxyPort > 0);
+
+            // With a ServiceId, return only that service's gateways: other services may use the same ClusterId in the
+            // same database. Without one, the client matches by ClusterId only.
+            if (_options.ServiceId is { } serviceId)
+                query = query.Where(entry => entry.ServiceId == serviceId);
+
+            var gateways = await query.ToListAsync(cancellationToken);
 
             _logger.LogInformation("Retrieved {Count} active gateways from RavenDB", gateways.Count);
 
