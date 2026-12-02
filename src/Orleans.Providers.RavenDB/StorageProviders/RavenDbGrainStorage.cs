@@ -1,6 +1,8 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Orleans.Providers.RavenDb.Configuration;
 using Orleans.Serialization;
+using Orleans.Serialization.Serializers;
 using Orleans.Storage;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Conventions;
@@ -21,6 +23,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
 
         private readonly RavenDbGrainStorageOptions _options;
         private readonly ILogger<RavenDbGrainStorage> _logger;
+        private readonly IActivatorProvider _activatorProvider;
         private IDocumentStore? _documentStore;
         private readonly TransactionMode _transactionMode;
 
@@ -28,6 +31,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
         {
             _options = options;
             _logger = logger;
+            _activatorProvider = services.GetRequiredService<IActivatorProvider>();
             _transactionMode = _options.UseClusterWideTransactions
                 ? TransactionMode.ClusterWide
                 : TransactionMode.SingleNode;
@@ -68,7 +72,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                     // No stored state: drop what the grain held in memory, as ClearStateAsync does.
                     grainState.RecordExists = false;
                     grainState.ETag = null;
-                    grainState.State = Activator.CreateInstance<T>();
+                    grainState.State = _activatorProvider.GetActivator<T>().Create();
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -213,7 +217,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
 
                 grainState.RecordExists = false;
                 grainState.ETag = null;
-                grainState.State = Activator.CreateInstance<T>();
+                grainState.State = _activatorProvider.GetActivator<T>().Create();
             }
             catch (Raven.Client.Exceptions.ConcurrencyException ex)
             {
