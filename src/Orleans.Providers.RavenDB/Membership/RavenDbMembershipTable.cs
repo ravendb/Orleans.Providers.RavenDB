@@ -219,7 +219,18 @@ public class RavenDbMembershipTable : IMembershipTable
             var versionDocId = GetTableVersionDocId();
 
             // Load the current TableVersion from RavenDB
-            var versionDoc = await session.LoadAsync<TableVersionDocument>(versionDocId, cancellationToken) ?? new TableVersionDocument
+            var storedVersionDoc = await session.LoadAsync<TableVersionDocument>(versionDocId, cancellationToken);
+
+            // The table must still be at the version Orleans read. Without a table version document, reads report the ETag "0".
+            var currentTableEtag = storedVersionDoc is null ? "0" : session.Advanced.GetChangeVectorFor(storedVersionDoc);
+            if (currentTableEtag != tableVersion.VersionEtag)
+            {
+                _logger.LogWarning("InsertRow failed: the table ETag changed since it was read. Provided={Provided}, Current={Current}",
+                    tableVersion.VersionEtag, currentTableEtag);
+                return false;
+            }
+
+            var versionDoc = storedVersionDoc ?? new TableVersionDocument
             {
                 DeploymentId = versionDocId,
                 Version = 0
@@ -302,6 +313,14 @@ public class RavenDbMembershipTable : IMembershipTable
 
             // Load the global TableVersion
             var versionDoc = await session.LoadAsync<TableVersionDocument>(tableVersionDocId, cancellationToken);
+
+            // The table must still be at the version Orleans read.
+            if (versionDoc != null && session.Advanced.GetChangeVectorFor(versionDoc) != tableVersion.VersionEtag)
+            {
+                _logger.LogWarning("UpdateRow failed: the table ETag changed since it was read. Provided={Provided}, Current={Current}",
+                    tableVersion.VersionEtag, session.Advanced.GetChangeVectorFor(versionDoc));
+                return false;
+            }
 
             // Ensure the provided TableVersion is greater than the stored version
             if (versionDoc == null || tableVersion.Version <= versionDoc.Version)
