@@ -28,6 +28,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)CommonAssemblyInfo.cs" Link="Properties\CommonAssemblyInfo.cs" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\"/>
     <None Include="..\..\scripts\assets\icon.png" Pack="true" Visible="false" PackagePath="" />
   </ItemGroup>
