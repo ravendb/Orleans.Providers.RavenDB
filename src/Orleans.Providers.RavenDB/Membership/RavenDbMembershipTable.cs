@@ -383,9 +383,13 @@ public class RavenDbMembershipTable : IMembershipTable
 
         try
         {
+            // Only this service's rows: other services may use the same ClusterId in the same database. Without a configured
+            // ServiceId, rows use their ClusterId as ServiceId, so the same default applies to the cluster being deleted.
+            var serviceId = _options.ServiceId ?? clusterId;
+
             using var session = _documentStore!.OpenAsyncSession(_databaseName);
             var entriesToDelete = await session.Query<MembershipEntryDocument, MembershipByClusterIdAliveTimeStatusAndPort>()
-                .Where(e => e.ClusterId == clusterId)
+                .Where(e => e.ClusterId == clusterId && e.ServiceId == serviceId)
                 .ToListAsync(cancellationToken);
 
             foreach (var entry in entriesToDelete)
@@ -393,7 +397,7 @@ public class RavenDbMembershipTable : IMembershipTable
                 session.Delete(entry);
             }
 
-            var tableVersionDocId = $"TableVersion/{_serviceId}/{clusterId}";
+            var tableVersionDocId = $"TableVersion/{serviceId}/{clusterId}";
             session.Delete(tableVersionDocId);
             await session.SaveChangesAsync(cancellationToken);
         }
