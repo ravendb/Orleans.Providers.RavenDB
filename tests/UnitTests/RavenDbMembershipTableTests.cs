@@ -308,4 +308,47 @@ public class RavenDbMembershipTableTests : MembershipTableTestsBase, IClassFixtu
         // Without a ServiceId the client sees both services, as before.
         Assert.Equal(2, (await GetGateways(null)).Count);
     }
+
+    [Fact]
+    public async Task InsertRowAndUpdateRow_WithWrongTableEtag_ReturnFalse()
+    {
+        // Orleans requires InsertRow and UpdateRow to fail when TableVersion.VersionEtag isn't the table's current ETag,
+        // even if the version number is the right next one.
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var table = new RavenDbMembershipTable(new RavenDbMembershipOptions
+        {
+            DocumentStore = _ravenDbFixture.DocumentStore,
+            DatabaseName = _ravenDbFixture.TestDatabaseName,
+            ClusterId = "table-etag-" + Guid.NewGuid().ToString("N"),
+            WaitForIndexesAfterSaveChanges = true
+        }, NullLogger<RavenDbMembershipTable>.Instance);
+        await table.InitializeMembershipTableAsync(true, cancellationToken);
+
+        MembershipEntry CreateEntry(int port) => new()
+        {
+            SiloAddress = SiloAddress.New(new IPEndPoint(IPAddress.Loopback, port), 1),
+            SiloName = "silo-" + port,
+            HostName = "localhost",
+            Status = SiloStatus.Joining,
+            StartTime = DateTime.UtcNow,
+            IAmAliveTime = DateTime.UtcNow
+        };
+
+        var empty = await table.ReadAllAsync(cancellationToken);
+        Assert.False(await table.InsertRowAsync(CreateEntry(30801), new TableVersion(empty.Version.Version + 1, "wrong-etag"), cancellationToken));
+        Assert.Empty((await table.ReadAllAsync(cancellationToken)).Members);
+
+        Assert.True(await table.InsertRowAsync(CreateEntry(30801), empty.Version.Next(), cancellationToken));
+        var afterInsert = await table.ReadAllAsync(cancellationToken);
+        var (row, rowEtag) = Assert.Single(afterInsert.Members);
+
+        Assert.False(await table.InsertRowAsync(CreateEntry(30802), new TableVersion(afterInsert.Version.Version + 1, "wrong-etag"), cancellationToken));
+
+        row.Status = SiloStatus.Active;
+        Assert.False(await table.UpdateRowAsync(row, rowEtag, new TableVersion(afterInsert.Version.Version + 1, "wrong-etag"), cancellationToken));
+
+        var unchanged = await table.ReadAllAsync(cancellationToken);
+        Assert.Equal(afterInsert.Version, unchanged.Version);
+        Assert.Equal(SiloStatus.Joining, Assert.Single(unchanged.Members).Item1.Status);
+    }
 }

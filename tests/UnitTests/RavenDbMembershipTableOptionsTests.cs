@@ -76,10 +76,10 @@ namespace UnitTests
                 HostName = "NodeB"
             };
 
-            var tableVersion = new TableVersion(0, "init");
-
-            await membership1.InsertRowAsync(siloEntry1, tableVersion);
-            await membership2.InsertRowAsync(siloEntry2, tableVersion);
+            // Each service has its own table version, so each insert uses the version its own table reports.
+            var cancellationToken = TestContext.Current.CancellationToken;
+            Assert.True(await membership1.InsertRowAsync(siloEntry1, (await membership1.ReadAllAsync(cancellationToken)).Version.Next(), cancellationToken));
+            Assert.True(await membership2.InsertRowAsync(siloEntry2, (await membership2.ReadAllAsync(cancellationToken)).Version.Next(), cancellationToken));
 
             using (var session = documentStore.OpenAsyncSession())
             {

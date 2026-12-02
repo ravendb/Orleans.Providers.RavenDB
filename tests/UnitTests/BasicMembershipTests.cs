@@ -73,8 +73,8 @@ namespace UnitTests
                 IAmAliveTime = DateTime.UtcNow.AddDays(-1)
             };
 
-            var tableVersion = new TableVersion(1, "etag1");
-            await grain.InsertRow(entry, tableVersion);
+            var tableVersion = (await grain.ReadAll()).Version.Next();
+            Assert.True(await grain.InsertRow(entry, tableVersion));
 
             await grain.CleanupDefunctSiloEntries(DateTimeOffset.UtcNow.AddDays(-1));
 
@@ -124,7 +124,7 @@ namespace UnitTests
             var nextVersion = data.Version.Next();
 
             Assert.True(await table.InsertRowAsync(entry1, nextVersion, cancellationToken));
-            Assert.True(await table.InsertRowAsync(entry2, nextVersion.Next(), cancellationToken));
+            Assert.True(await table.InsertRowAsync(entry2, (await table.ReadAllAsync(cancellationToken)).Version.Next(), cancellationToken));
 
             // Read all entries
             var result = await table.ReadAllAsync(cancellationToken);
@@ -163,7 +163,7 @@ namespace UnitTests
             var readRow = await grain.ReadRow(entry.SiloAddress);
             var etag = readRow.Members[0].Item2;
 
-            var updated = await grain.UpdateRow(entry, etag, nextVersion.Next());
+            var updated = await grain.UpdateRow(entry, etag, readRow.Version.Next());
 
             Assert.True(updated);
 
@@ -193,11 +193,12 @@ namespace UnitTests
                 IAmAliveTime = DateTime.UtcNow
             };
 
-            var tableVersion = new TableVersion(1, "etag1");
-            await grain.InsertRow(entry, tableVersion);
+            var tableVersion = (await grain.ReadAll()).Version.Next();
+            Assert.True(await grain.InsertRow(entry, tableVersion));
 
-            // Try updating with an incorrect ETag
-            var updated = await grain.UpdateRow(entry, "wrong-etag", new TableVersion(2, "etag2"));
+            // Try updating with an incorrect row ETag; the table version is the current one, so only the row ETag is wrong
+            var currentTableVersion = (await grain.ReadRow(entry.SiloAddress)).Version;
+            var updated = await grain.UpdateRow(entry, "wrong-etag", currentTableVersion.Next());
 
             Assert.False(updated); // Update should fail due to incorrect ETag
         }
@@ -243,7 +244,7 @@ namespace UnitTests
 
             var tableVersion = (await table.ReadAllAsync(cancellationToken)).Version.Next();
             Assert.True(await table.InsertRowAsync(entry1, tableVersion, cancellationToken));
-            Assert.True(await table.InsertRowAsync(entry2, tableVersion.Next(), cancellationToken));
+            Assert.True(await table.InsertRowAsync(entry2, (await table.ReadAllAsync(cancellationToken)).Version.Next(), cancellationToken));
             Assert.Equal(2, (await table.ReadAllAsync(cancellationToken)).Members.Count);
 
             // Delete cluster entries
