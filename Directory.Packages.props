@@ -38,8 +38,7 @@
     <PackageVersion Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" Version="1.23.0" />
     <PackageVersion Include="MudBlazor" Version="6.17.0" />
 
-    <PackageVersion Include="Spectre.Console" Version="0.48.0" />
-    <PackageVersion Include="Spectre.Console.ImageSharp" Version="0.48.0" />
+    <PackageVersion Include="Spectre.Console" Version="0.57.2" />
 
     <PackageVersion Include="RavenDB.Client" Version="7.2.9" />
     <PackageVersion Include="RavenDB.Embedded" Version="7.2.9" />
