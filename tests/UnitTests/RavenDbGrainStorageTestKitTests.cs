@@ -1,6 +1,8 @@
+using Orleans;
 using Orleans.Hosting;
 using Orleans.Persistence.TestKit;
 using Orleans.Providers.RavenDb.StorageProviders;
+using Orleans.Runtime;
 using Raven.Client.Documents;
 using Raven.Client.ServerWide.Operations;
 using UnitTests.Infrastructure;
@@ -134,6 +136,35 @@ public abstract class RavenDbGrainStorageTestKitTests<TFixture> : GrainStorageTe
 
     [Fact]
     public override Task PersistenceStorage_WriteWithSameValuesUpdatesETag() => base.PersistenceStorage_WriteWithSameValuesUpdatesETag();
+
+    [Fact]
+    public async Task ReadNonExistentState_WithoutParameterlessConstructor_ResetsState()
+    {
+        var grainState = new GrainState<StateWithoutParameterlessConstructor>(new StateWithoutParameterlessConstructor(5));
+
+        await Storage.ReadStateAsync("state", GrainId.Create("test", Guid.NewGuid().ToString()), grainState);
+
+        Assert.False(grainState.RecordExists);
+        Assert.Null(grainState.ETag);
+        Assert.NotNull(grainState.State);
+        Assert.Equal(0, grainState.State.Value);
+    }
+
+    [Fact]
+    public async Task ClearState_WithoutParameterlessConstructor_ResetsState()
+    {
+        var grainId = GrainId.Create("test", Guid.NewGuid().ToString());
+        var grainState = new GrainState<StateWithoutParameterlessConstructor>(new StateWithoutParameterlessConstructor(5));
+        await Storage.WriteStateAsync("state", grainId, grainState);
+
+        await Storage.ClearStateAsync("state", grainId, grainState);
+
+        Assert.False(grainState.RecordExists);
+        Assert.NotNull(grainState.State);
+        Assert.Equal(0, grainState.State.Value);
+    }
+
+    public sealed record StateWithoutParameterlessConstructor(int Value);
 
     /// <summary>
     /// Generated sequences of read, write and clear, checked against Orleans' behavioral model.
