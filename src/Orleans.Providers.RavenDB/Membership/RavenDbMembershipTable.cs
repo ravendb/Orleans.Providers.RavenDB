@@ -201,15 +201,15 @@ public class RavenDbMembershipTable : IMembershipTable
                 if (before.VersionEtag == after.VersionEtag)
                     return new MembershipTableData(ToEntriesWithETags(rows), after);
             }
-
-            throw new OrleansException(
-                $"Unable to read a consistent membership view for ClusterId={_clusterId} after {MaxReadAllAttempts} attempts.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error reading all membership entries for ClusterId={ClusterId}", _options.ClusterId);
             throw new OrleansException($"Failed to read membership entries for ClusterId={_options.ClusterId}. Exception={ex}");
         }
+
+        throw new OrleansException(
+            $"Unable to read a consistent membership view for ClusterId={_clusterId} after {MaxReadAllAttempts} attempts.");
     }
 
     /// <summary>
