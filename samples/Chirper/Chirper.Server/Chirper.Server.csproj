@@ -9,7 +9,6 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Orleans.Server" />
-    <PackageReference Include="OrleansDashboard" />
   </ItemGroup>
 
   <ItemGroup>
