@@ -5,9 +5,9 @@ using System.Resources;
 
 [assembly: AssemblyCopyright("© RavenDB 2009 - 2026 All rights reserved.")]
 
-[assembly: AssemblyVersion("1.0.8")]
-[assembly: AssemblyFileVersion("1.0.8")]
-[assembly: AssemblyInformationalVersion("1.0.8-e4bf9a6")]
+[assembly: AssemblyVersion("10.4.2")]
+[assembly: AssemblyFileVersion("10.4.2")]
+[assembly: AssemblyInformationalVersion("10.4.2-3f216a6")]
 
 #if DEBUG
 [assembly: AssemblyConfiguration("Debug")]

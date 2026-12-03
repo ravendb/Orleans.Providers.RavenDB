@@ -2,6 +2,7 @@
 using UnitTests.Infrastructure;
 using Xunit;
 using Orleans.Runtime;
+using Orleans.Storage;
 
 namespace UnitTests
 {
@@ -85,7 +86,7 @@ namespace UnitTests
             await grain.OnBeforeWriteStateAsync(script: "this.TotalPrice += 5");
 
             // Attempt to modify the grain state 
-            var exception = await Assert.ThrowsAsync<OrleansException>(async () =>
+            var exception = await Assert.ThrowsAsync<InconsistentStateException>(async () =>
             {
                 await grain.AddItem(new Product { Name = "Product2", Price = 15 });
             });
@@ -103,7 +104,7 @@ namespace UnitTests
             // Simulate external modification between read & write
             await grain.OnBeforeWriteStateAsync(script: "this.TotalPrice += 5");
 
-            var exception = await Assert.ThrowsAsync<OrleansException>(async () =>
+            var exception = await Assert.ThrowsAsync<InconsistentStateException>(async () =>
             {
                 await grain.AddItem(new Product { Name = "Product2", Price = 15 });
             });
@@ -345,9 +346,9 @@ namespace UnitTests
             var inventoryGrain = _fixture.Client.GetGrain<IInventoryGrain>("shop");
             var products = await inventoryGrain.GetAllProductsAsync();
 
-            Assert.Single(products);
+            var product = Assert.Single(products, p => p.Id == productDetails.Id);
 
-            var productGrain = _fixture.Client.GetGrain<IProductGrain>(products.Single().Id);
+            var productGrain = _fixture.Client.GetGrain<IProductGrain>(product.Id);
             var retrievedProduct = await productGrain.GetProduct();
             Assert.NotNull(retrievedProduct);
             Assert.Equal("Laptop", retrievedProduct.Name);

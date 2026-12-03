@@ -8,7 +8,6 @@ using UnitTests;
 using UnitTests.Infrastructure;
 using UnitTests.RemindersTest;
 using Xunit;
-using Xunit.Abstractions;
 
 [TestCategory("Reminders")]
 public class RavenDbReminderTableTests : ReminderTableTestsBase, IClassFixture<RavenDbFixture>
@@ -26,7 +25,7 @@ public class RavenDbReminderTableTests : ReminderTableTestsBase, IClassFixture<R
         return Task.FromResult(string.Empty);
     }
 
-    public override Task InitializeAsync()
+    public override ValueTask InitializeAsync()
     {
         Options.DatabaseName = ravenDbFixture.TestDatabaseName;
         Options.Urls = [RavenDbFixture.ServerUrl.AbsoluteUri];

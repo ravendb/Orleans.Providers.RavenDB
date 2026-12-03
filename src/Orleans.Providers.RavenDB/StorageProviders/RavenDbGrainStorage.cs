@@ -1,6 +1,8 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Orleans.Providers.RavenDb.Configuration;
 using Orleans.Serialization;
+using Orleans.Serialization.Serializers;
 using Orleans.Storage;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Conventions;
@@ -17,8 +19,11 @@ namespace Orleans.Providers.RavenDb.StorageProviders
     /// </summary>
     public class RavenDbGrainStorage : IGrainStorage, ILifecycleParticipant<ISiloLifecycle>
     {
+        private const string WriteStampMetadataKey = "Orleans-Write-Stamp";
+
         private readonly RavenDbGrainStorageOptions _options;
         private readonly ILogger<RavenDbGrainStorage> _logger;
+        private readonly IActivatorProvider _activatorProvider;
         private IDocumentStore? _documentStore;
         private readonly TransactionMode _transactionMode;
 
@@ -26,6 +31,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
         {
             _options = options;
             _logger = logger;
+            _activatorProvider = services.GetRequiredService<IActivatorProvider>();
             _transactionMode = _options.UseClusterWideTransactions
                 ? TransactionMode.ClusterWide
                 : TransactionMode.SingleNode;
@@ -41,7 +47,11 @@ namespace Orleans.Providers.RavenDb.StorageProviders
         /// <param name="stateName">The logical name of the state.</param>
         /// <param name="grainId">The unique grain ID.</param>
         /// <param name="grainState">The grain state object to populate.</param>
-        public async Task ReadStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+        public Task ReadStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+            => ReadStateAsync(stateName, grainId, grainState, CancellationToken.None);
+
+        /// <inheritdoc cref="ReadStateAsync{T}(string, GrainId, IGrainState{T})"/>
+        public async Task ReadStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState, CancellationToken cancellationToken)
         {
             _logger.LogDebug("Reading state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
             try
@@ -50,7 +60,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
 
                 string key = GetKey<T>(stateName, grainId);
                 
-                var storedData = await session.LoadAsync<T>(key);
+                var storedData = await session.LoadAsync<T>(key, cancellationToken);
                 if (storedData != null)
                 {
                     grainState.RecordExists = true;
@@ -59,10 +69,13 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                 }
                 else
                 {
+                    // No stored state: drop what the grain held in memory, as ClearStateAsync does.
                     grainState.RecordExists = false;
+                    grainState.ETag = null;
+                    grainState.State = _activatorProvider.GetActivator<T>().Create();
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Error reading state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
                 throw new OrleansException($"Failed to read state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}");
@@ -76,7 +89,11 @@ namespace Orleans.Providers.RavenDb.StorageProviders
         /// <param name="stateName">The logical name of the state.</param>
         /// <param name="grainId">The unique grain ID.</param>
         /// <param name="grainState">The grain state to persist.</param>
-        public async Task WriteStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+        public Task WriteStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+            => WriteStateAsync(stateName, grainId, grainState, CancellationToken.None);
+
+        /// <inheritdoc cref="WriteStateAsync{T}(string, GrainId, IGrainState{T})"/>
+        public async Task WriteStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState, CancellationToken cancellationToken)
         {
             _logger.LogDebug("Writing state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
 
@@ -92,18 +109,38 @@ namespace Orleans.Providers.RavenDb.StorageProviders
 
                 if (_transactionMode == TransactionMode.ClusterWide && grainState.ETag != null)
                 {
-                    entity = await session.LoadAsync<T>(key);
+                    entity = await session.LoadAsync<T>(key, cancellationToken);
+
+                    // A cluster-wide session doesn't accept a change vector on store, so check the grain's ETag here:
+                    // if the document was changed or deleted since the grain read it, the grain must not overwrite it.
+                    var currentETag = entity == null ? null : session.Advanced.GetChangeVectorFor(entity);
+                    if (currentETag != grainState.ETag)
+                        throw new Raven.Client.Exceptions.ConcurrencyException(
+                            $"Document '{key}' is at change vector '{currentETag ?? "(deleted)"}', but the grain expected '{grainState.ETag}'.");
 
                     var inMemorySession = session as InMemoryDocumentSessionOperations;
                     using var blittableJson = inMemorySession!.JsonConverter.ToBlittable(grainState.State, documentInfo: null);
                     inMemorySession.JsonConverter.PopulateEntity(entity, key, blittableJson);
+
+                    // The session skips saving an unchanged document, so writing the same values would keep the change
+                    // vector (the ETag). Bump a metadata stamp on every write: Orleans expects a new ETag after each one.
+                    var metadata = session.Advanced.GetMetadataFor(entity);
+                    var stamp = metadata.ContainsKey(WriteStampMetadataKey) ? metadata.GetLong(WriteStampMetadataKey) : 0;
+                    metadata[WriteStampMetadataKey] = stamp + 1;
+                }
+                else if (grainState.ETag == null && _transactionMode == TransactionMode.SingleNode)
+                {
+                    // A null ETag means the grain expects no stored state, so the save must fail if the document
+                    // already exists. In Writes mode, storing without a change vector makes the server require a new document.
+                    session.Advanced.OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes;
+                    await session.StoreAsync(grainState.State, key, cancellationToken);
                 }
                 else
                 {
-                    await session.StoreAsync(grainState.State, changeVector: grainState.ETag, id: key);
+                    await session.StoreAsync(grainState.State, changeVector: grainState.ETag, id: key, token: cancellationToken);
                 }
 
-                await session.SaveChangesAsync();
+                await session.SaveChangesAsync(cancellationToken);
 
                 grainState.ETag = session.Advanced.GetChangeVectorFor(entity);
                 grainState.RecordExists = true;
@@ -116,11 +153,13 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                 // RavenDB's ConcurrencyException, so attaching it directly replaces this
                 // exception with a CodecNotFoundException on the caller. This keeps the failing
                 // type and message available for diagnosis while still crossing the wire.
-                throw new OrleansException(
+                // InconsistentStateException is the type Orleans expects for a stale ETag: it deactivates the
+                // grain, so the next call reads the current state.
+                throw new InconsistentStateException(
                     $"Concurrency exception writing state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}",
                     new Exception($"{ex.GetType().FullName}: {ex.Message}"));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Error writing state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
                 throw new OrleansException($"Failed to write state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}");
@@ -134,7 +173,11 @@ namespace Orleans.Providers.RavenDb.StorageProviders
         /// <param name="stateName">The logical name of the state.</param>
         /// <param name="grainId">The unique grain ID.</param>
         /// <param name="grainState">The grain state being cleared.</param>
-        public async Task ClearStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+        public Task ClearStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState)
+            => ClearStateAsync(stateName, grainId, grainState, CancellationToken.None);
+
+        /// <inheritdoc cref="ClearStateAsync{T}(string, GrainId, IGrainState{T})"/>
+        public async Task ClearStateAsync<T>(string stateName, GrainId grainId, IGrainState<T> grainState, CancellationToken cancellationToken)
         {
             _logger.LogDebug("Clearing state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
 
@@ -146,15 +189,45 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                 });
 
                 string key = GetKey<T>(stateName, grainId);
-                session.Delete(key);
+
+                // Delete only if the document is still at the ETag the grain holds, so a stale activation can't delete
+                // newer state. A null ETag deletes without a check.
+                if (_transactionMode == TransactionMode.SingleNode)
+                {
+                    session.Delete(key, grainState.ETag);
+                }
+                else if (grainState.ETag != null)
+                {
+                    // A cluster-wide session doesn't accept a change vector on delete, so load the document and check the
+                    // grain's ETag here, as in WriteStateAsync. Deleting the loaded entity keeps it under the atomic guard.
+                    var entity = await session.LoadAsync<T>(key, cancellationToken);
+                    var currentETag = entity == null ? null : session.Advanced.GetChangeVectorFor(entity);
+                    if (currentETag != grainState.ETag)
+                        throw new Raven.Client.Exceptions.ConcurrencyException(
+                            $"Document '{key}' is at change vector '{currentETag ?? "(deleted)"}', but the grain expected '{grainState.ETag}'.");
+
+                    session.Delete(entity);
+                }
+                else
+                {
+                    session.Delete(key);
+                }
                 
-                await session.SaveChangesAsync();
+                await session.SaveChangesAsync(cancellationToken);
 
                 grainState.RecordExists = false;
                 grainState.ETag = null;
-                grainState.State = Activator.CreateInstance<T>();
+                grainState.State = _activatorProvider.GetActivator<T>().Create();
             }
-            catch (Exception ex)
+            catch (Raven.Client.Exceptions.ConcurrencyException ex)
+            {
+                _logger.LogWarning(ex, "Concurrency exception clearing state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
+                // As in WriteStateAsync: the type Orleans expects for a stale ETag, with the cause as a plain exception.
+                throw new InconsistentStateException(
+                    $"Concurrency exception clearing state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}",
+                    new Exception($"{ex.GetType().FullName}: {ex.Message}"));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Error clearing state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
                 throw new OrleansException($"Failed to clear state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}");

@@ -18,7 +18,7 @@ This provider enables **high-performance, distributed applications** that levera
 ✔ **Clustering Support** – Uses RavenDB for **Orleans cluster membership management**.  
 ✔ **Optimized Queries** – Efficient indexing and querying using **RavenDB’s built-in indexing**.  
 ✔ **Fully Asynchronous** – Non-blocking, highly scalable storage provider.  
-✔ **.NET 8 Support** – Fully compatible with the latest Orleans & .NET 8.  
+✔ **Orleans 10 & .NET 10** – Built for Orleans 10.4.2 on .NET 10.  
 
 ---
 
@@ -70,6 +70,35 @@ var host = Host.CreateDefaultBuilder(args)
 await host.RunAsync();
 ```
 
+A client finds the gateways through the same membership data:
+
+```csharp
+var client = Host.CreateDefaultBuilder(args)
+	.UseOrleansClient(clientBuilder =>
+	{
+		clientBuilder.UseRavenDbClustering(options =>
+		{
+			options.Urls = new[] { "http://localhost:8080" };
+			options.DatabaseName = "OrleansDemo";
+			options.ClusterId = "dev";
+		});
+	}).Build();
+```
+
+### Notes
+
+- A silo uses Orleans' `ClusterOptions.ClusterId` unless `ClusterId` is set on the provider's options; a client must set it.
+- When several services share one database, set the same `ServiceId` on their silos and clients.
+- A grain write or clear with a stale ETag throws `InconsistentStateException`.
+- Membership doesn't support sharded databases.
+- When upgrading from 1.0.x, stop all old silos before starting 10.4.2 silos: the two versions record silo heartbeats differently.
+
+---
+
+## 🔢 Versioning
+
+Starting with 10.4.2, the package version matches the Orleans version it is built for. Earlier releases were
+numbered 1.0.x (1.0.8 was built for Orleans 9.2.1).
 
 ---
 
