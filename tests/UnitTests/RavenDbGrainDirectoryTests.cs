@@ -7,6 +7,7 @@ using Orleans.Providers.RavenDb.GrainDirectory;
 using Orleans.Runtime;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations.CompareExchange;
+using Raven.Client.Exceptions.Database;
 using Tester.Directories;
 using UnitTests.Infrastructure;
 using Xunit;
@@ -230,5 +231,31 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
             token: cancellationToken);
 
         Assert.NotNull(stored);
+    }
+
+    [Fact]
+    public async Task RavenDbErrors_AreWrappedInOrleansException()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var missingDatabaseDirectory = new RavenDbGrainDirectory(
+            new RavenDbGrainDirectoryOptions
+            {
+                DocumentStore = fixture.DocumentStore,
+                DatabaseName = $"missing-{Guid.NewGuid():N}",
+                EnsureDatabaseExists = false
+            },
+            Options.Create(new ClusterOptions { ClusterId = _clusterId, ServiceId = "test-service" }),
+            loggerFactory.CreateLogger<RavenDbGrainDirectory>());
+        await missingDatabaseDirectory.Initialize(cancellationToken);
+        IGrainDirectory directory = missingDatabaseDirectory;
+        var address = NewAddress(NewGrainId("error"));
+
+        var register = await Assert.ThrowsAsync<OrleansException>(() => directory.Register(address, null, cancellationToken));
+        var unregister = await Assert.ThrowsAsync<OrleansException>(() => directory.Unregister(address, cancellationToken));
+        var lookup = await Assert.ThrowsAsync<OrleansException>(() => directory.Lookup(address.GrainId, cancellationToken));
+
+        Assert.IsType<DatabaseDoesNotExistException>(register.InnerException);
+        Assert.IsType<DatabaseDoesNotExistException>(unregister.InnerException);
+        Assert.IsType<DatabaseDoesNotExistException>(lookup.InnerException);
     }
 }
