@@ -20,12 +20,19 @@ namespace Orleans.Providers.RavenDb.Configuration
         }
 
         /// <summary>
-        /// Requires either a <see cref="RavenDbOptions.DocumentStore"/>, or a database name and at least one URL.
+        /// Requires a database: <see cref="RavenDbOptions.DatabaseName"/> or the default database of the
+        /// <see cref="RavenDbOptions.DocumentStore"/>. Without a document store, also requires at least one URL.
         /// </summary>
         public void ValidateConfiguration()
         {
             if (_options.DocumentStore is not null)
+            {
+                if (string.IsNullOrEmpty(_options.DatabaseName) && string.IsNullOrEmpty(_options.DocumentStore.Database))
+                    throw new OrleansConfigurationException(
+                        $"Invalid {nameof(RavenDbGrainDirectoryOptions)} for grain directory '{_name}': {nameof(RavenDbOptions.DatabaseName)} is required when the {nameof(RavenDbOptions.DocumentStore)} has no default database.");
+
                 return;
+            }
 
             if (string.IsNullOrEmpty(_options.DatabaseName))
                 throw new OrleansConfigurationException(

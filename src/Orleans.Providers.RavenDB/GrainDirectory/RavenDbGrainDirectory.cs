@@ -7,6 +7,7 @@ using Orleans.GrainDirectory;
 using Orleans.Providers.RavenDb.Configuration;
 using Orleans.Runtime;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Operations.CompareExchange;
 
 namespace Orleans.Providers.RavenDb.GrainDirectory
@@ -31,6 +32,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
         private readonly string _keyPrefix;
         private IDocumentStore? _documentStore;
         private bool _ownsDocumentStore;
+        private OperationExecutor? _operations;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="RavenDbGrainDirectory"/> class.
@@ -52,8 +54,8 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             _keyPrefix = $"{clusterOptions.Value.ClusterId}/directory/";
         }
 
-        private IDocumentStore DocumentStore =>
-            _documentStore ?? throw new InvalidOperationException($"{nameof(RavenDbGrainDirectory)} is not initialized.");
+        private OperationExecutor Operations =>
+            _operations ?? throw new InvalidOperationException($"{nameof(RavenDbGrainDirectory)} is not initialized.");
 
         /// <inheritdoc />
         public Task<GrainAddress?> Register(GrainAddress address) => Register(address, null, CancellationToken.None);
@@ -83,7 +85,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             long index = 0;
             for (var attempt = 0; attempt < MaxRegisterAttempts; attempt++)
             {
-                var result = await DocumentStore.Operations.SendAsync(
+                var result = await Operations.SendAsync(
                     new PutCompareExchangeValueOperation<GrainDirectoryEntry>(key, entry, index),
                     token: cancellationToken);
 
@@ -117,7 +119,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             ArgumentNullException.ThrowIfNull(address);
 
             var key = GetKey(address.GrainId);
-            var current = await DocumentStore.Operations.SendAsync(
+            var current = await Operations.SendAsync(
                 new GetCompareExchangeValueOperation<GrainDirectoryEntry>(key),
                 token: cancellationToken);
 
@@ -125,7 +127,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
                 return;
 
             // If the delete fails, the entry changed after the read and now belongs to another activation.
-            await DocumentStore.Operations.SendAsync(
+            await Operations.SendAsync(
                 new DeleteCompareExchangeValueOperation<GrainDirectoryEntry>(key, current.Index),
                 token: cancellationToken);
         }
@@ -136,7 +138,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
         /// <inheritdoc />
         public async Task<GrainAddress?> Lookup(GrainId grainId, CancellationToken cancellationToken)
         {
-            var current = await DocumentStore.Operations.SendAsync(
+            var current = await Operations.SendAsync(
                 new GetCompareExchangeValueOperation<GrainDirectoryEntry>(GetKey(grainId)),
                 token: cancellationToken);
 
@@ -174,11 +176,14 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
                 _ownsDocumentStore = true;
             }
 
+            var databaseName = _options.DatabaseName ?? _documentStore.Database;
+            _operations = _documentStore.Operations.ForDatabase(databaseName);
+
             if (_options.EnsureDatabaseExists)
             {
                 await RavenDbDatabaseInitializer.EnsureDatabaseExistsAsync(
                     _documentStore,
-                    _options.DatabaseName ?? _documentStore.Database,
+                    databaseName,
                     cancellationToken);
             }
 
@@ -194,6 +199,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
                 _documentStore?.Dispose();
 
             _documentStore = null;
+            _operations = null;
         }
 
         // The hash input is the grain ID's "{type}/{key}" bytes, i.e. the UTF-8 form of GrainId.ToString().
