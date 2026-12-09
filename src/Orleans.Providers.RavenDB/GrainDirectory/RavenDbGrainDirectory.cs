@@ -34,6 +34,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
         private IDocumentStore? _documentStore;
         private bool _ownsDocumentStore;
         private OperationExecutor? _operations;
+        private bool _disposed;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="RavenDbGrainDirectory"/> class.
@@ -55,8 +56,14 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             _keyPrefix = $"{clusterOptions.Value.ClusterId}/directory/";
         }
 
-        private OperationExecutor Operations =>
-            _operations ?? throw new InvalidOperationException($"{nameof(RavenDbGrainDirectory)} is not initialized.");
+        private OperationExecutor Operations
+        {
+            get
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return _operations ?? throw new InvalidOperationException($"{nameof(RavenDbGrainDirectory)} is not initialized.");
+            }
+        }
 
         /// <inheritdoc />
         public Task<GrainAddress?> Register(GrainAddress address) => Register(address, null, CancellationToken.None);
@@ -224,6 +231,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
 
             _documentStore = null;
             _operations = null;
+            _disposed = true;
         }
 
         // Logs a RavenDB failure and rethrows it as an OrleansException, like the other providers in this package.
@@ -244,7 +252,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             }
         }
 
-        // The hash input is the grain ID's "{type}/{key}" bytes, i.e. the UTF-8 form of GrainId.ToString().
+        // The hash input is the grain ID's raw bytes: its type, '/', then its key.
         private string GetKey(GrainId grainId)
         {
             var type = grainId.Type.AsSpan();
@@ -253,7 +261,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
 
             byte[]? rented = null;
             Span<byte> buffer = length <= StackallocThreshold
-                ? stackalloc byte[StackallocThreshold]
+                ? stackalloc byte[length]
                 : rented = ArrayPool<byte>.Shared.Rent(length);
             try
             {
