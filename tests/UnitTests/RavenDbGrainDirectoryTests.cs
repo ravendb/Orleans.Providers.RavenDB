@@ -6,6 +6,7 @@ using Orleans.Providers.RavenDb.Configuration;
 using Orleans.Providers.RavenDb.GrainDirectory;
 using Orleans.Runtime;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Operations.CompareExchange;
 using Tester.Directories;
 using UnitTests.Infrastructure;
 using Xunit;
@@ -180,5 +181,54 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
 
         Assert.Equal(1, compareExchangePuts);
         Assert.Equal(address, await Directory.Lookup(grainId, cancellationToken));
+    }
+
+    [Fact]
+    public async Task Lookup_ReturnsEveryFieldOfTheRegisteredAddress()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var address = NewAddress(NewGrainId("fields"));
+        await Directory.Register(address, null, cancellationToken);
+
+        var found = await Directory.Lookup(address.GrainId, cancellationToken);
+
+        // GrainAddress.Equals ignores the membership version, so compare it on its own.
+        Assert.NotNull(found);
+        Assert.Equal(address.GrainId, found.GrainId);
+        Assert.Equal(address.SiloAddress, found.SiloAddress);
+        Assert.Equal(address.ActivationId, found.ActivationId);
+        Assert.Equal(address.MembershipVersion, found.MembershipVersion);
+    }
+
+    [Fact]
+    public async Task RegisterAfterUnregister_RegistersTheNewActivation()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var grainId = NewGrainId("again");
+        var first = NewAddress(grainId);
+        var second = NewAddress(grainId);
+        await Directory.Register(first, null, cancellationToken);
+        await Directory.Unregister(first, cancellationToken);
+
+        Assert.Equal(second, await Directory.Register(second, null, cancellationToken));
+
+        Assert.Equal(second, await Directory.Lookup(grainId, cancellationToken));
+    }
+
+    [Fact]
+    public async Task Register_StoresTheEntryUnderTheHashedKey()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var address = NewAddress(GrainId.Parse("user/pinned"));
+        await Directory.Register(address, null, cancellationToken);
+
+        // The key format is stored data: changing it would orphan the entries of running clusters.
+        // SHA-256 of "user/pinned", in lower-case hex.
+        var key = $"{_clusterId}/directory/b2a0ad159391b97c512cc8f9400aa8c9241c296e7ae3ca833d2aae2f0b7e60b7";
+        var stored = await fixture.DocumentStore.Operations.SendAsync(
+            new GetCompareExchangeValueOperation<object>(key),
+            token: cancellationToken);
+
+        Assert.NotNull(stored);
     }
 }
