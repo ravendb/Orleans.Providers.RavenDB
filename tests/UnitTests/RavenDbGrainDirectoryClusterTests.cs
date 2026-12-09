@@ -74,7 +74,7 @@ public class RavenDbGrainDirectoryClusterTests : IClassFixture<RavenDbGrainDirec
     }
 
     [Fact]
-    public async Task CallingAGrainAgain_KeepsOneActivation()
+    public async Task ConcurrentCalls_ReachTheActivationInTheDirectory()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var grain = _fixture.HostedCluster.GrainFactory.GetGrain<IDirectoryTestGrain>(Guid.NewGuid().ToString("N"));
