@@ -80,12 +80,22 @@ public class RavenDbGrainDirectoryHostingTests
     }
 
     [Fact]
-    public void Validator_AcceptsADocumentStoreAlone()
+    public void Validator_AcceptsADocumentStoreWithADefaultDatabase()
+    {
+        using var documentStore = new DocumentStore { Database = "Directory" };
+        var validator = new RavenDbGrainDirectoryOptionsValidator(new RavenDbGrainDirectoryOptions { DocumentStore = documentStore }, "ravendb");
+
+        validator.ValidateConfiguration();
+    }
+
+    [Fact]
+    public void Validator_RequiresADatabaseWithADocumentStore()
     {
         using var documentStore = new DocumentStore();
         var validator = new RavenDbGrainDirectoryOptionsValidator(new RavenDbGrainDirectoryOptions { DocumentStore = documentStore }, "ravendb");
 
-        validator.ValidateConfiguration();
+        var exception = Assert.Throws<OrleansConfigurationException>(validator.ValidateConfiguration);
+        Assert.Contains(nameof(RavenDbOptions.DatabaseName), exception.Message);
     }
 
     [Fact]
