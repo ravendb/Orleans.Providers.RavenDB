@@ -6,7 +6,7 @@
 
 ## 📌 Overview
 
-**RavenDB-Orleans Provider** is a [Microsoft Orleans](https://dotnet.github.io/orleans/) storage provider that integrates [RavenDB](https://ravendb.net/) as a backing store for grain persistence, reminders, and clustering.
+**RavenDB-Orleans Provider** is a [Microsoft Orleans](https://dotnet.github.io/orleans/) storage provider that integrates [RavenDB](https://ravendb.net/) as a backing store for grain persistence, reminders, clustering, and the grain directory.
 
 This provider enables **high-performance, distributed applications** that leverage the event-driven, distributed actor model of Orleans with the **scalability and flexibility of RavenDB**.
 
@@ -16,6 +16,7 @@ This provider enables **high-performance, distributed applications** that levera
 ✔ **Grain Storage** – Persist and retrieve Orleans grain states using RavenDB.  
 ✔ **Reminders Provider** – Stores Orleans timers and reminders in RavenDB.  
 ✔ **Clustering Support** – Uses RavenDB for **Orleans cluster membership management**.  
+✔ **Grain Directory** – Tracks which silo runs each grain, using RavenDB compare-exchange values.  
 ✔ **Optimized Queries** – Efficient indexing and querying using **RavenDB’s built-in indexing**.  
 ✔ **Fully Asynchronous** – Non-blocking, highly scalable storage provider.  
 ✔ **Orleans 10 & .NET 10** – Built for Orleans 10.4.2 on .NET 10.  
@@ -92,6 +93,41 @@ var client = Host.CreateDefaultBuilder(args)
 			});
 	}).Build();
 ```
+
+### Grain directory
+
+The grain directory records which silo runs each grain activation. Use it for all grain types:
+
+```csharp
+siloBuilder.UseRavenDbGrainDirectoryAsDefault(options =>
+{
+	options.Urls = new[] { "http://localhost:8080" };
+	options.DatabaseName = "OrleansDemo";
+});
+```
+
+or register it under a name and opt in per grain type:
+
+```csharp
+siloBuilder.AddRavenDbGrainDirectory("ravendb", options =>
+{
+	options.Urls = new[] { "http://localhost:8080" };
+	options.DatabaseName = "OrleansDemo";
+});
+
+[GrainDirectory("ravendb")]
+public class PaymentGrain : Grain, IPaymentGrain
+{
+}
+```
+
+Grain types without the attribute keep Orleans' default directory, unless one is registered with
+`UseRavenDbGrainDirectoryAsDefault`.
+
+Each active grain is one compare-exchange value, with the key `{ClusterId}/directory/{SHA-256 of the grain ID}`.
+Compare-exchange writes go through the RavenDB cluster's consensus, so on a multi-node database two silos can't both
+register the same grain. Entries left by a silo that stopped without cleaning up are replaced or removed by Orleans the
+next time their grain is called.
 
 ### Notes
 
