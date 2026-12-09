@@ -149,4 +149,36 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
 
         Assert.Equal(address, await Directory.Lookup(address.GrainId, cancellationToken));
     }
+
+    [Fact]
+    public async Task ReplacingThePreviousActivation_WritesOnce()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var compareExchangePuts = 0;
+        using var countingStore = new DocumentStore
+        {
+            Urls = fixture.DocumentStore.Urls,
+            Database = fixture.DocumentStore.Database
+        };
+        countingStore.OnBeforeRequest += (_, args) =>
+        {
+            if (args.Request.Method == HttpMethod.Put && args.Url.Contains("/cmpxchg", StringComparison.Ordinal))
+                Interlocked.Increment(ref compareExchangePuts);
+        };
+        countingStore.Initialize();
+        using var countingDirectory = new RavenDbGrainDirectory(
+            new RavenDbGrainDirectoryOptions { DocumentStore = countingStore, EnsureDatabaseExists = false },
+            Options.Create(new ClusterOptions { ClusterId = _clusterId, ServiceId = "test-service" }),
+            loggerFactory.CreateLogger<RavenDbGrainDirectory>());
+        await countingDirectory.Initialize(cancellationToken);
+        var grainId = NewGrainId("replace");
+        var previous = NewAddress(grainId);
+        var address = NewAddress(grainId);
+        Assert.Equal(previous, await Directory.Register(previous, null, cancellationToken));
+
+        Assert.Equal(address, await countingDirectory.Register(address, previous, cancellationToken));
+
+        Assert.Equal(1, compareExchangePuts);
+        Assert.Equal(address, await Directory.Lookup(grainId, cancellationToken));
+    }
 }
