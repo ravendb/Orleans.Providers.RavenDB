@@ -126,8 +126,9 @@ Grain types without the attribute keep Orleans' default directory, unless one is
 
 Each active grain is one compare-exchange value, with the key `{ClusterId}/directory/{SHA-256 of the grain ID}`.
 Compare-exchange writes go through the RavenDB cluster's consensus, so on a multi-node database two silos can't both
-register the same grain. Entries left by a silo that stopped without cleaning up are replaced or removed by Orleans the
-next time their grain is called.
+register the same grain. When a silo stops without cleaning up and membership declares it dead, Orleans replaces or
+removes each of its entries the next time that grain is called. Entries have no expiry: the entry of a grain that is
+never called again stays in the database.
 
 ### Notes
 
