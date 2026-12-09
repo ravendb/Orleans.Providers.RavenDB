@@ -9,6 +9,7 @@ using Orleans.Runtime;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Operations.CompareExchange;
+using Raven.Client.Exceptions;
 
 namespace Orleans.Providers.RavenDb.GrainDirectory
 {
@@ -88,9 +89,11 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             // The read only picks the first index: every decision below comes from the result of a put.
             if (previousActivationId is not null)
             {
-                var current = await Operations.SendAsync(
+                var current = await SendAsync(
                     new GetCompareExchangeValueOperation<GrainDirectoryEntry>(key),
-                    token: cancellationToken);
+                    nameof(Register),
+                    address.GrainId,
+                    cancellationToken);
 
                 if (current?.Value?.ActivationId == previousActivationId)
                     index = current.Index;
@@ -98,9 +101,11 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
 
             for (var attempt = 0; attempt < MaxRegisterAttempts; attempt++)
             {
-                var result = await Operations.SendAsync(
+                var result = await SendAsync(
                     new PutCompareExchangeValueOperation<GrainDirectoryEntry>(key, entry, index),
-                    token: cancellationToken);
+                    nameof(Register),
+                    address.GrainId,
+                    cancellationToken);
 
                 if (result.Successful)
                     return address;
@@ -132,17 +137,21 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             ArgumentNullException.ThrowIfNull(address);
 
             var key = GetKey(address.GrainId);
-            var current = await Operations.SendAsync(
+            var current = await SendAsync(
                 new GetCompareExchangeValueOperation<GrainDirectoryEntry>(key),
-                token: cancellationToken);
+                nameof(Unregister),
+                address.GrainId,
+                cancellationToken);
 
             if (current?.Value is null || current.Value.ActivationId != address.ActivationId.ToParsableString())
                 return;
 
             // If the delete fails, the entry changed after the read and now belongs to another activation.
-            await Operations.SendAsync(
+            await SendAsync(
                 new DeleteCompareExchangeValueOperation<GrainDirectoryEntry>(key, current.Index),
-                token: cancellationToken);
+                nameof(Unregister),
+                address.GrainId,
+                cancellationToken);
         }
 
         /// <inheritdoc />
@@ -151,9 +160,11 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
         /// <inheritdoc />
         public async Task<GrainAddress?> Lookup(GrainId grainId, CancellationToken cancellationToken)
         {
-            var current = await Operations.SendAsync(
+            var current = await SendAsync(
                 new GetCompareExchangeValueOperation<GrainDirectoryEntry>(GetKey(grainId)),
-                token: cancellationToken);
+                nameof(Lookup),
+                grainId,
+                cancellationToken);
 
             return current?.Value?.ToGrainAddress(grainId);
         }
@@ -213,6 +224,24 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
 
             _documentStore = null;
             _operations = null;
+        }
+
+        // Logs a RavenDB failure and rethrows it as an OrleansException, like the other providers in this package.
+        private async Task<TResult> SendAsync<TResult>(
+            IOperation<TResult> operation,
+            string directoryOperation,
+            GrainId grainId,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await Operations.SendAsync(operation, token: cancellationToken);
+            }
+            catch (RavenException ex)
+            {
+                _logger.LogError(ex, "RavenDB grain directory {Operation} failed for GrainId={GrainId}", directoryOperation, grainId);
+                throw new OrleansException($"RavenDB grain directory {directoryOperation} failed for grain {grainId}.", ex);
+            }
         }
 
         // The hash input is the grain ID's "{type}/{key}" bytes, i.e. the UTF-8 form of GrainId.ToString().
