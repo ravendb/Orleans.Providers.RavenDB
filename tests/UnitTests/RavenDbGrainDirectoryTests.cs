@@ -1,0 +1,125 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Orleans.Configuration;
+using Orleans.GrainDirectory;
+using Orleans.Providers.RavenDb.Configuration;
+using Orleans.Providers.RavenDb.GrainDirectory;
+using Orleans.Runtime;
+using Tester.Directories;
+using UnitTests.Infrastructure;
+using Xunit;
+
+namespace UnitTests;
+
+/// <summary>
+/// Runs Orleans' grain directory contract tests against <see cref="RavenDbGrainDirectory"/>, plus RavenDB-specific cases.
+/// </summary>
+public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGrainDirectoryFixture fixture)
+    : GrainDirectoryTests<RavenDbGrainDirectory>(testOutput), IClassFixture<RavenDbGrainDirectoryFixture>
+{
+    private const int ConcurrentCallers = 50;
+
+    // The cancellation-token overloads are default interface methods, so they are reachable only through the interface.
+    private IGrainDirectory Directory => GrainDirectory;
+
+    private readonly string _clusterId = Guid.NewGuid().ToString("N");
+
+    protected override RavenDbGrainDirectory CreateGrainDirectory() => CreateGrainDirectory(_clusterId);
+
+    private RavenDbGrainDirectory CreateGrainDirectory(string clusterId)
+    {
+        var directory = new RavenDbGrainDirectory(
+            new RavenDbGrainDirectoryOptions
+            {
+                DocumentStore = fixture.DocumentStore,
+                DatabaseName = fixture.DocumentStore.Database
+            },
+            Options.Create(new ClusterOptions { ClusterId = clusterId, ServiceId = "test-service" }),
+            loggerFactory.CreateLogger<RavenDbGrainDirectory>());
+        directory.Initialize(TestContext.Current.CancellationToken).GetAwaiter().GetResult();
+        return directory;
+    }
+
+    private static GrainAddress NewAddress(GrainId grainId) => new()
+    {
+        ActivationId = ActivationId.NewId(),
+        GrainId = grainId,
+        SiloAddress = SiloAddress.FromParsableString("10.0.23.12:1000@5678"),
+        MembershipVersion = new MembershipVersion(51)
+    };
+
+    private static GrainId NewGrainId(string prefix) => GrainId.Parse($"user/{prefix}_{Guid.NewGuid():N}");
+
+    [Fact]
+    public async Task ConcurrentRegister_ExactlyOneActivationWins()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var grainId = NewGrainId("concurrent");
+        var candidates = Enumerable.Range(0, ConcurrentCallers).Select(_ => NewAddress(grainId)).ToArray();
+
+        var results = await Task.WhenAll(candidates.Select(candidate => Directory.Register(candidate, null, cancellationToken)));
+
+        var winner = await Directory.Lookup(grainId, cancellationToken);
+        Assert.NotNull(winner);
+        Assert.Contains(winner, candidates);
+        Assert.All(results, result => Assert.Equal(winner, result));
+    }
+
+    [Fact]
+    public async Task ConcurrentReplace_ExactlyOneActivationWins()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var grainId = NewGrainId("replace");
+        var initial = NewAddress(grainId);
+        Assert.Equal(initial, await Directory.Register(initial, null, cancellationToken));
+        var candidates = Enumerable.Range(0, ConcurrentCallers).Select(_ => NewAddress(grainId)).ToArray();
+
+        var results = await Task.WhenAll(candidates.Select(candidate => Directory.Register(candidate, initial, cancellationToken)));
+
+        var winner = await Directory.Lookup(grainId, cancellationToken);
+        Assert.NotNull(winner);
+        Assert.Contains(winner, candidates);
+        Assert.All(results, result => Assert.Equal(winner, result));
+    }
+
+    [Fact]
+    public async Task GrainIdsDifferingOnlyInCase_AreSeparateEntries()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var suffix = Guid.NewGuid().ToString("N");
+        var lower = NewAddress(GrainId.Parse($"user/case_{suffix}"));
+        var upper = NewAddress(GrainId.Parse($"user/CASE_{suffix.ToUpperInvariant()}"));
+
+        Assert.Equal(lower, await Directory.Register(lower, null, cancellationToken));
+        Assert.Equal(upper, await Directory.Register(upper, null, cancellationToken));
+
+        Assert.Equal(lower, await Directory.Lookup(lower.GrainId, cancellationToken));
+        Assert.Equal(upper, await Directory.Lookup(upper.GrainId, cancellationToken));
+    }
+
+    [Fact]
+    public async Task LongGrainId_CanBeRegistered()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var address = NewAddress(NewGrainId(new string('x', 1000)));
+
+        Assert.Equal(address, await Directory.Register(address, null, cancellationToken));
+        Assert.Equal(address, await Directory.Lookup(address.GrainId, cancellationToken));
+    }
+
+    [Fact]
+    public async Task SameGrainIdInAnotherCluster_IsSeparateEntry()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        IGrainDirectory otherClusterDirectory = CreateGrainDirectory(Guid.NewGuid().ToString("N"));
+        var grainId = NewGrainId("cluster");
+        var address = NewAddress(grainId);
+        var otherClusterAddress = NewAddress(grainId);
+
+        Assert.Equal(address, await Directory.Register(address, null, cancellationToken));
+        Assert.Equal(otherClusterAddress, await otherClusterDirectory.Register(otherClusterAddress, null, cancellationToken));
+
+        Assert.Equal(address, await Directory.Lookup(grainId, cancellationToken));
+        Assert.Equal(otherClusterAddress, await otherClusterDirectory.Lookup(grainId, cancellationToken));
+    }
+}
