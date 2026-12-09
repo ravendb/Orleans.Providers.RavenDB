@@ -83,6 +83,19 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
 
             // Index 0 means "create only if the key does not exist"; any other index means "replace only that version".
             long index = 0;
+
+            // To replace the previous activation, start from the index of its entry, so the common case is a single write.
+            // The read only picks the first index: every decision below comes from the result of a put.
+            if (previousActivationId is not null)
+            {
+                var current = await Operations.SendAsync(
+                    new GetCompareExchangeValueOperation<GrainDirectoryEntry>(key),
+                    token: cancellationToken);
+
+                if (current?.Value?.ActivationId == previousActivationId)
+                    index = current.Index;
+            }
+
             for (var attempt = 0; attempt < MaxRegisterAttempts; attempt++)
             {
                 var result = await Operations.SendAsync(
