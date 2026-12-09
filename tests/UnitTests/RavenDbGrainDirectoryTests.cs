@@ -22,9 +22,6 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
 {
     private const int ConcurrentCallers = 50;
 
-    // The cancellation-token overloads are default interface methods, so they are reachable only through the interface.
-    private IGrainDirectory Directory => GrainDirectory;
-
     private readonly string _clusterId = Guid.NewGuid().ToString("N");
 
     protected override RavenDbGrainDirectory CreateGrainDirectory() => CreateGrainDirectory(_clusterId);
@@ -60,9 +57,9 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         var grainId = NewGrainId("concurrent");
         var candidates = Enumerable.Range(0, ConcurrentCallers).Select(_ => NewAddress(grainId)).ToArray();
 
-        var results = await Task.WhenAll(candidates.Select(candidate => Directory.Register(candidate, null, cancellationToken)));
+        var results = await Task.WhenAll(candidates.Select(candidate => GrainDirectory.Register(candidate, null, cancellationToken)));
 
-        var winner = await Directory.Lookup(grainId, cancellationToken);
+        var winner = await GrainDirectory.Lookup(grainId, cancellationToken);
         Assert.NotNull(winner);
         Assert.Contains(winner, candidates);
         Assert.All(results, result => Assert.Equal(winner, result));
@@ -74,12 +71,12 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         var cancellationToken = TestContext.Current.CancellationToken;
         var grainId = NewGrainId("replace");
         var initial = NewAddress(grainId);
-        Assert.Equal(initial, await Directory.Register(initial, null, cancellationToken));
+        Assert.Equal(initial, await GrainDirectory.Register(initial, null, cancellationToken));
         var candidates = Enumerable.Range(0, ConcurrentCallers).Select(_ => NewAddress(grainId)).ToArray();
 
-        var results = await Task.WhenAll(candidates.Select(candidate => Directory.Register(candidate, initial, cancellationToken)));
+        var results = await Task.WhenAll(candidates.Select(candidate => GrainDirectory.Register(candidate, initial, cancellationToken)));
 
-        var winner = await Directory.Lookup(grainId, cancellationToken);
+        var winner = await GrainDirectory.Lookup(grainId, cancellationToken);
         Assert.NotNull(winner);
         Assert.Contains(winner, candidates);
         Assert.All(results, result => Assert.Equal(winner, result));
@@ -93,11 +90,11 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         var lower = NewAddress(GrainId.Parse($"user/case_{suffix}"));
         var upper = NewAddress(GrainId.Parse($"user/CASE_{suffix.ToUpperInvariant()}"));
 
-        Assert.Equal(lower, await Directory.Register(lower, null, cancellationToken));
-        Assert.Equal(upper, await Directory.Register(upper, null, cancellationToken));
+        Assert.Equal(lower, await GrainDirectory.Register(lower, null, cancellationToken));
+        Assert.Equal(upper, await GrainDirectory.Register(upper, null, cancellationToken));
 
-        Assert.Equal(lower, await Directory.Lookup(lower.GrainId, cancellationToken));
-        Assert.Equal(upper, await Directory.Lookup(upper.GrainId, cancellationToken));
+        Assert.Equal(lower, await GrainDirectory.Lookup(lower.GrainId, cancellationToken));
+        Assert.Equal(upper, await GrainDirectory.Lookup(upper.GrainId, cancellationToken));
     }
 
     [Fact]
@@ -106,8 +103,8 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         var cancellationToken = TestContext.Current.CancellationToken;
         var address = NewAddress(NewGrainId(new string('x', 1000)));
 
-        Assert.Equal(address, await Directory.Register(address, null, cancellationToken));
-        Assert.Equal(address, await Directory.Lookup(address.GrainId, cancellationToken));
+        Assert.Equal(address, await GrainDirectory.Register(address, null, cancellationToken));
+        Assert.Equal(address, await GrainDirectory.Lookup(address.GrainId, cancellationToken));
     }
 
     [Fact]
@@ -119,10 +116,10 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         var address = NewAddress(grainId);
         var otherClusterAddress = NewAddress(grainId);
 
-        Assert.Equal(address, await Directory.Register(address, null, cancellationToken));
+        Assert.Equal(address, await GrainDirectory.Register(address, null, cancellationToken));
         Assert.Equal(otherClusterAddress, await otherClusterDirectory.Register(otherClusterAddress, null, cancellationToken));
 
-        Assert.Equal(address, await Directory.Lookup(grainId, cancellationToken));
+        Assert.Equal(address, await GrainDirectory.Lookup(grainId, cancellationToken));
         Assert.Equal(otherClusterAddress, await otherClusterDirectory.Lookup(grainId, cancellationToken));
     }
 
@@ -149,7 +146,7 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
 
         Assert.Equal(address, await sharedStoreDirectory.Register(address, null, cancellationToken));
 
-        Assert.Equal(address, await Directory.Lookup(address.GrainId, cancellationToken));
+        Assert.Equal(address, await GrainDirectory.Lookup(address.GrainId, cancellationToken));
     }
 
     [Fact]
@@ -176,12 +173,12 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         var grainId = NewGrainId("replace");
         var previous = NewAddress(grainId);
         var address = NewAddress(grainId);
-        Assert.Equal(previous, await Directory.Register(previous, null, cancellationToken));
+        Assert.Equal(previous, await GrainDirectory.Register(previous, null, cancellationToken));
 
         Assert.Equal(address, await countingDirectory.Register(address, previous, cancellationToken));
 
         Assert.Equal(1, compareExchangePuts);
-        Assert.Equal(address, await Directory.Lookup(grainId, cancellationToken));
+        Assert.Equal(address, await GrainDirectory.Lookup(grainId, cancellationToken));
     }
 
     [Fact]
@@ -189,9 +186,9 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var address = NewAddress(NewGrainId("fields"));
-        await Directory.Register(address, null, cancellationToken);
+        await GrainDirectory.Register(address, null, cancellationToken);
 
-        var found = await Directory.Lookup(address.GrainId, cancellationToken);
+        var found = await GrainDirectory.Lookup(address.GrainId, cancellationToken);
 
         // GrainAddress.Equals ignores the membership version, so compare it on its own.
         Assert.NotNull(found);
@@ -208,12 +205,12 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         var grainId = NewGrainId("again");
         var first = NewAddress(grainId);
         var second = NewAddress(grainId);
-        await Directory.Register(first, null, cancellationToken);
-        await Directory.Unregister(first, cancellationToken);
+        await GrainDirectory.Register(first, null, cancellationToken);
+        await GrainDirectory.Unregister(first, cancellationToken);
 
-        Assert.Equal(second, await Directory.Register(second, null, cancellationToken));
+        Assert.Equal(second, await GrainDirectory.Register(second, null, cancellationToken));
 
-        Assert.Equal(second, await Directory.Lookup(grainId, cancellationToken));
+        Assert.Equal(second, await GrainDirectory.Lookup(grainId, cancellationToken));
     }
 
     [Fact]
@@ -221,7 +218,7 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var address = NewAddress(GrainId.Parse("user/pinned"));
-        await Directory.Register(address, null, cancellationToken);
+        await GrainDirectory.Register(address, null, cancellationToken);
 
         // The key format is stored data: changing it would orphan the entries of running clusters.
         // SHA-256 of "user/pinned", in lower-case hex.
@@ -257,5 +254,15 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         Assert.IsType<DatabaseDoesNotExistException>(register.InnerException);
         Assert.IsType<DatabaseDoesNotExistException>(unregister.InnerException);
         Assert.IsType<DatabaseDoesNotExistException>(lookup.InnerException);
+    }
+
+    [Fact]
+    public async Task CallsAfterDispose_ThrowObjectDisposedException()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var directory = CreateGrainDirectory(_clusterId);
+        directory.Dispose();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => directory.Lookup(NewGrainId("disposed"), cancellationToken));
     }
 }
