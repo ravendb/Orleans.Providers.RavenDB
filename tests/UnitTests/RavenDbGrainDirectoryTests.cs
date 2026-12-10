@@ -149,6 +149,28 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         Assert.Equal(address, await GrainDirectory.Lookup(address.GrainId, cancellationToken));
     }
 
+    // The validator treats an empty DatabaseName as not set, so the directory must use the store's database too.
+    [Fact]
+    public async Task EmptyDatabaseName_UsesTheDatabaseOfTheGivenStore()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var storeDirectory = new RavenDbGrainDirectory(
+            new RavenDbGrainDirectoryOptions
+            {
+                DocumentStore = fixture.DocumentStore,
+                DatabaseName = "",
+                EnsureDatabaseExists = false
+            },
+            Options.Create(new ClusterOptions { ClusterId = _clusterId, ServiceId = "test-service" }),
+            loggerFactory.CreateLogger<RavenDbGrainDirectory>());
+        await storeDirectory.Initialize(cancellationToken);
+        var address = NewAddress(NewGrainId("empty-database-name"));
+
+        Assert.Equal(address, await storeDirectory.Register(address, null, cancellationToken));
+
+        Assert.Equal(address, await GrainDirectory.Lookup(address.GrainId, cancellationToken));
+    }
+
     [Fact]
     public async Task ReplacingThePreviousActivation_WritesOnce()
     {
