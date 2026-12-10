@@ -105,6 +105,28 @@ public class RavenDbTransactionalStateStorageTests
         };
     }
 
+    // A store whose commit point is below the committed one must not bring back versions that were already committed.
+    [Fact]
+    public async Task StoreWithAnOlderCommitPoint_KeepsNoPendingStatesBelowTheCommittedOne()
+    {
+        var (storage, _) = CreateStorageWithId<TestState>(_fixture, _useClusterWideTransactions);
+        var etag = await storage.Store(
+            null, new TransactionalStateMetaData(), [Pending(1), Pending(2), Pending(3)], commitUpTo: 3, abortAfter: null);
+
+        await storage.Store(etag, new TransactionalStateMetaData(), [Pending(2)], commitUpTo: 1, abortAfter: null);
+        var loaded = await storage.Load();
+
+        Assert.Equal(3, loaded.CommittedSequenceId);
+        Assert.Equal(3, loaded.CommittedState.State);
+        Assert.Empty(loaded.PendingStates);
+
+        static PendingTransactionState<TestState> Pending(long sequenceId) => new()
+        {
+            SequenceId = sequenceId, TransactionId = $"t{sequenceId}", TimeStamp = DateTime.UtcNow,
+            State = new TestState { State = (int)sequenceId }
+        };
+    }
+
     // RavenDB errors arrive as OrleansException, with RavenDB's exception type and message in the inner exception.
     [Fact]
     public async Task RavenDbErrors_AreWrappedInOrleansException()
