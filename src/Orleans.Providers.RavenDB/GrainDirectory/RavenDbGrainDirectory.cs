@@ -204,7 +204,8 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
                 _ownsDocumentStore = true;
             }
 
-            var databaseName = _options.DatabaseName ?? _documentStore.Database;
+            // Like the validator, an empty DatabaseName means "not set".
+            var databaseName = string.IsNullOrEmpty(_options.DatabaseName) ? _documentStore.Database : _options.DatabaseName;
             _operations = _documentStore.Operations.ForDatabase(databaseName);
 
             if (_options.EnsureDatabaseExists)
