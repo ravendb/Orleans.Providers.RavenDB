@@ -103,13 +103,6 @@ var client = Host.CreateDefaultBuilder(args)
 
 ---
 
-## 🔢 Versioning
-
-Starting with 10.4.2, the package version matches the Orleans version it is built for. Earlier releases were
-numbered 1.0.x (1.0.8 was built for Orleans 9.2.1).
-
----
-
 ## 📦 Installation
 
 You can install the package via NuGet:
