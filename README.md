@@ -6,7 +6,7 @@
 
 ## 📌 Overview
 
-**RavenDB-Orleans Provider** is a [Microsoft Orleans](https://dotnet.github.io/orleans/) storage provider that integrates [RavenDB](https://ravendb.net/) as a backing store for grain persistence, reminders, clustering, and the grain directory.
+**RavenDB-Orleans Provider** is a [Microsoft Orleans](https://dotnet.github.io/orleans/) storage provider that integrates [RavenDB](https://ravendb.net/) as a backing store for grain persistence, reminders, clustering, the grain directory, and transactions.
 
 This provider enables **high-performance, distributed applications** that leverage the event-driven, distributed actor model of Orleans with the **scalability and flexibility of RavenDB**.
 
@@ -17,6 +17,7 @@ This provider enables **high-performance, distributed applications** that levera
 ✔ **Reminders Provider** – Stores Orleans timers and reminders in RavenDB.  
 ✔ **Clustering Support** – Uses RavenDB for **Orleans cluster membership management**.  
 ✔ **Grain Directory** – Tracks which silo runs each grain, using RavenDB compare-exchange values.  
+✔ **Transactions** – Stores Orleans transactional state, with cluster-wide RavenDB transactions by default.  
 ✔ **Optimized Queries** – Efficient indexing and querying using **RavenDB’s built-in indexing**.  
 ✔ **Fully Asynchronous** – Non-blocking, highly scalable storage provider.  
 ✔ **Orleans 10 & .NET 10** – Built for Orleans 10.4.2 on .NET 10.  
@@ -129,6 +130,39 @@ Compare-exchange writes go through the RavenDB cluster's consensus, so on a mult
 register the same grain. When a silo stops without cleaning up and membership declares it dead, Orleans replaces or
 removes each of its entries the next time that grain is called. Entries have no expiry: the entry of a grain that is
 never called again stays in the database.
+
+### Transactions
+
+Transactional state (`ITransactionalState<T>`, Orleans' ACID transactions across grains) can be stored in RavenDB.
+Enable transactions on the silos and the clients, and register the storage:
+
+```csharp
+siloBuilder
+	.UseTransactions()
+	.AddRavenDbTransactionalStateStorageAsDefault(options =>
+	{
+		options.Urls = new[] { "http://localhost:8080" };
+		options.DatabaseName = "OrleansDemo";
+	});
+
+clientBuilder.UseTransactions();
+```
+
+`AddRavenDbTransactionalStateStorage("name", ...)` registers it under a name, for states declared with
+`[TransactionalState("state", "name")]`.
+
+Each grain's state is one document in the `TransactionalStates` collection, with the ID
+`TransactionalStates/{ServiceId}/{state name}/{SHA-256 of the grain ID}`: the committed state, the prepared states that
+are not committed yet, and Orleans' transaction metadata. Every store saves that document in one RavenDB transaction.
+
+**Cluster-wide transactions are the default** (unlike grain storage, where they are opt-in). On a database with more
+than one node, two nodes can each accept a conflicting write; when they replicate, one of the writes is lost, even
+after Orleans reported its transaction as committed. A cluster-wide transaction is accepted by the RavenDB cluster's
+consensus, so only one of the writes succeeds. It costs an extra consensus step per store.
+
+Set `UseClusterWideTransactions = false` only when the database is on a single node (replication factor 1) and will
+stay there: single-node transactions are faster and safe there. Switching an existing database between the two modes
+is not supported.
 
 ### Notes
 
