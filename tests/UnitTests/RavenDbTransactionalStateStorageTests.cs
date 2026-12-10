@@ -1,15 +1,12 @@
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Orleans.GrainReferences;
+using Newtonsoft.Json;
 using Orleans.Providers.RavenDb.Transactions;
 using Orleans.Runtime;
-using Orleans.Serialization;
 using Orleans.TestingHost;
+using Orleans.Transactions;
 using Orleans.Transactions.Abstractions;
 using Orleans.Transactions.TestKit.xUnit;
-using Raven.Client.Documents;
-using Raven.Client.Documents.Conventions;
-using Raven.Client.Json.Serialization.NewtonsoftJson;
+using UnitTests.Grains;
 using UnitTests.Infrastructure;
 using Xunit;
 
@@ -35,15 +32,58 @@ public class RavenDbTransactionalStateStorageTests
             fixture.GrainFactory,
             testOutput)
     {
+        _fixture = fixture;
+        _useClusterWideTransactions = useClusterWideTransactions;
+    }
+
+    private readonly Fixture _fixture;
+    private readonly bool _useClusterWideTransactions;
+
+    // The TestKit's participants have no grain reference; real ones do, and Orleans' JSON must bring them back.
+    [Fact]
+    public async Task ParticipantsWithGrainReferences_RoundTrip()
+    {
+        var manager = new ParticipantId(
+            "tm", (GrainReference)_fixture.GrainFactory.GetGrain<ICounterGrain>(1), ParticipantId.Role.Resource | ParticipantId.Role.Manager);
+        var resource = new ParticipantId(
+            "balance", (GrainReference)_fixture.GrainFactory.GetGrain<IInventoryGrain>("store-1"), ParticipantId.Role.Resource);
+        var metadata = new TransactionalStateMetaData
+        {
+            TimeStamp = DateTime.UtcNow,
+            CommitRecords = { [Guid.NewGuid()] = new CommitRecord { Timestamp = DateTime.UtcNow, WriteParticipants = [manager, resource] } }
+        };
+        var pending = new PendingTransactionState<TestState>
+        {
+            SequenceId = 1, TransactionId = "t1", TimeStamp = DateTime.UtcNow, TransactionManager = manager, State = new TestState { State = 7 }
+        };
+        var (storage, documentId) = CreateStorageWithId(_fixture, _useClusterWideTransactions);
+
+        await storage.Store(null, metadata, [pending], null, null);
+        var loaded = await storage.Load();
+
+        var loadedManager = loaded.PendingStates.Single().TransactionManager;
+        Assert.Equal(manager.Name, loadedManager.Name);
+        Assert.Equal(manager.Reference.GrainId, loadedManager.Reference.GrainId);
+        Assert.Equal(manager.SupportedRoles, loadedManager.SupportedRoles);
+        Assert.Equal(
+            [manager.Reference.GrainId, resource.Reference.GrainId],
+            loaded.Metadata.CommitRecords.Values.Single().WriteParticipants.Select(p => p.Reference.GrainId));
+
+        // Orleans' parts are stored as JSON objects, not as strings, so they stay readable in the database.
+        using var http = new HttpClient();
+        var json = await http.GetStringAsync(
+            $"{RavenDbFixture.ServerUrl}databases/{_fixture.TestDatabaseName}/docs?id={Uri.EscapeDataString(documentId)}",
+            TestContext.Current.CancellationToken);
+        Assert.Contains("\"Metadata\":{", json);
+        Assert.Contains("\"TransactionManager\":{", json);
     }
 
     public class Fixture : RavenDbFixture
     {
         /// <summary>
-        /// A store on the test database that serializes like the provider: transaction participants hold grain
-        /// references, which need Orleans' JSON converters.
+        /// Orleans' JSON serializer for transactions, which the storage uses for Orleans' own parts (metadata, participants).
         /// </summary>
-        public IDocumentStore TransactionsStore { get; private set; } = null!;
+        public JsonSerializer OrleansJson { get; private set; } = null!;
 
         protected override void ConfigureTestCluster(TestClusterBuilder builder)
         {
@@ -54,31 +94,7 @@ public class RavenDbTransactionalStateStorageTests
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-
-            var services = HostedCluster.ServiceProvider;
-            var settings = OrleansJsonSerializerSettings.GetDefaultSerializerSettings(services);
-            var serialization = new NewtonsoftJsonSerializationConventions();
-            serialization.CustomizeJsonSerializer += serializer =>
-            {
-                foreach (var converter in settings.Converters)
-                {
-                    serializer.Converters.Add(converter is GrainReferenceJsonConverter
-                        ? new NullSafeGrainReferenceJsonConverter(services.GetRequiredService<GrainReferenceActivator>())
-                        : converter);
-                }
-            };
-            TransactionsStore = new DocumentStore
-            {
-                Urls = [ServerUrl.AbsoluteUri],
-                Database = TestDatabaseName,
-                Conventions = new DocumentConventions { Serialization = serialization }
-            }.Initialize();
-        }
-
-        public override ValueTask DisposeAsync()
-        {
-            TransactionsStore?.Dispose();
-            return base.DisposeAsync();
+            OrleansJson = JsonSerializer.Create(TransactionalStateFactory.GetJsonSerializerSettings(HostedCluster.ServiceProvider));
         }
     }
 
@@ -96,16 +112,22 @@ public class RavenDbTransactionalStateStorageTests
     }
 
     // Every call gets its own document, so the runner's tests never see each other's state.
-    private static Task<ITransactionalStateStorage<TestState>> CreateStorage(Fixture fixture, bool useClusterWideTransactions)
+    private static Task<ITransactionalStateStorage<TestState>> CreateStorage(Fixture fixture, bool useClusterWideTransactions) =>
+        Task.FromResult(CreateStorageWithId(fixture, useClusterWideTransactions).Storage);
+
+    private static (ITransactionalStateStorage<TestState> Storage, string DocumentId) CreateStorageWithId(Fixture fixture, bool useClusterWideTransactions)
     {
         var grainId = GrainId.Create("test", Guid.NewGuid().ToString("N"));
-        ITransactionalStateStorage<TestState> storage = new RavenDbTransactionalStateStorage<TestState>(
-            fixture.TransactionsStore,
-            $"TransactionalStates/test/state/{grainId.Key}",
+        var documentId = $"TransactionalStates/test/state/{grainId.Key}";
+        var storage = new RavenDbTransactionalStateStorage<TestState>(
+            // A plain store with default conventions: the storage must not depend on the store's serialization settings.
+            fixture.DocumentStore,
+            documentId,
             grainId,
             useClusterWideTransactions,
+            fixture.OrleansJson,
             NullLogger.Instance);
-        return Task.FromResult(storage);
+        return (storage, documentId);
     }
 }
 

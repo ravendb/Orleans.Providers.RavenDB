@@ -1,4 +1,4 @@
-using Orleans.Transactions.Abstractions;
+using Newtonsoft.Json.Linq;
 
 namespace Orleans.Providers.RavenDb.Transactions
 {
@@ -6,6 +6,10 @@ namespace Orleans.Providers.RavenDb.Transactions
     /// The RavenDB document that holds one grain's transactional state: one document, so that every store is a
     /// single atomic save and the document's change vector is the state's ETag.
     /// </summary>
+    /// <remarks>
+    /// Orleans' own parts (the metadata and each pending state's transaction manager) are kept as JSON written with
+    /// Orleans' JSON settings, so they round-trip whatever serialization conventions the document store uses.
+    /// </remarks>
     /// <typeparam name="TState">The transactional state type.</typeparam>
     internal sealed class TransactionalStateDocument<TState>
         where TState : class, new()
@@ -34,11 +38,30 @@ namespace Orleans.Providers.RavenDb.Transactions
         /// <summary>
         /// The prepared states that are not committed yet, in ascending sequence ID order.
         /// </summary>
-        public List<PendingTransactionState<TState>> PendingStates { get; set; } = [];
+        public List<PendingState> PendingStates { get; set; } = [];
 
         /// <summary>
-        /// Orleans' transaction metadata, stored as given.
+        /// Orleans' transaction metadata, as Orleans' JSON; null until the first store.
         /// </summary>
-        public TransactionalStateMetaData Metadata { get; set; } = new();
+        public JObject? Metadata { get; set; }
+
+        /// <summary>
+        /// A prepared state that is not committed yet.
+        /// </summary>
+        public sealed class PendingState
+        {
+            public long SequenceId { get; set; }
+
+            public string TransactionId { get; set; } = null!;
+
+            public DateTime TimeStamp { get; set; }
+
+            /// <summary>
+            /// The transaction manager's participant ID, as Orleans' JSON.
+            /// </summary>
+            public JObject? TransactionManager { get; set; }
+
+            public TState State { get; set; } = null!;
+        }
     }
 }
