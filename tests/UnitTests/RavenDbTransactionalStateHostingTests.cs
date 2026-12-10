@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Newtonsoft.Json;
 using Orleans.Hosting;
 using Orleans;
 using Orleans.Providers;
@@ -107,6 +109,26 @@ public class RavenDbTransactionalStateHostingTests
         {
             await documentStore.Maintenance.Server.SendAsync(new DeleteDatabasesOperation(databaseName, hardDelete: true), TestContext.Current.CancellationToken);
         }
+    }
+
+    [Fact]
+    public void StorageConstructor_RejectsNullArguments()
+    {
+        using var documentStore = new DocumentStore();
+        var grainId = GrainId.Create("test", "null-arguments");
+        var json = JsonSerializer.Create();
+        var logger = NullLogger.Instance;
+
+        Assert.Equal("documentStore", Assert.Throws<ArgumentNullException>(() =>
+            new RavenDbTransactionalStateStorage<object>(null!, "db", "id", grainId, true, json, logger)).ParamName);
+        Assert.Equal("databaseName", Assert.Throws<ArgumentNullException>(() =>
+            new RavenDbTransactionalStateStorage<object>(documentStore, null!, "id", grainId, true, json, logger)).ParamName);
+        Assert.Equal("documentId", Assert.Throws<ArgumentNullException>(() =>
+            new RavenDbTransactionalStateStorage<object>(documentStore, "db", null!, grainId, true, json, logger)).ParamName);
+        Assert.Equal("orleansJson", Assert.Throws<ArgumentNullException>(() =>
+            new RavenDbTransactionalStateStorage<object>(documentStore, "db", "id", grainId, true, null!, logger)).ParamName);
+        Assert.Equal("logger", Assert.Throws<ArgumentNullException>(() =>
+            new RavenDbTransactionalStateStorage<object>(documentStore, "db", "id", grainId, true, json, null!)).ParamName);
     }
 
     [Fact]
