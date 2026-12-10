@@ -6,7 +6,7 @@
 
 ## 📌 Overview
 
-**RavenDB-Orleans Provider** is a [Microsoft Orleans](https://dotnet.github.io/orleans/) storage provider that integrates [RavenDB](https://ravendb.net/) as a backing store for grain persistence, reminders, and clustering.
+**RavenDB-Orleans Provider** is a [Microsoft Orleans](https://dotnet.github.io/orleans/) storage provider that integrates [RavenDB](https://ravendb.net/) as a backing store for grain persistence, reminders, clustering, the grain directory, and transactions.
 
 This provider enables **high-performance, distributed applications** that leverage the event-driven, distributed actor model of Orleans with the **scalability and flexibility of RavenDB**.
 
@@ -16,9 +16,11 @@ This provider enables **high-performance, distributed applications** that levera
 ✔ **Grain Storage** – Persist and retrieve Orleans grain states using RavenDB.  
 ✔ **Reminders Provider** – Stores Orleans timers and reminders in RavenDB.  
 ✔ **Clustering Support** – Uses RavenDB for **Orleans cluster membership management**.  
+✔ **Grain Directory** – Tracks which silo runs each grain, using RavenDB compare-exchange values.  
+✔ **Transactions** – Stores Orleans transactional state, with cluster-wide RavenDB transactions by default.  
 ✔ **Optimized Queries** – Efficient indexing and querying using **RavenDB’s built-in indexing**.  
 ✔ **Fully Asynchronous** – Non-blocking, highly scalable storage provider.  
-✔ **.NET 8 Support** – Fully compatible with the latest Orleans & .NET 8.  
+✔ **Orleans 10 & .NET 10** – Built for Orleans 10.4.2 on .NET 10.  
 
 ---
 
@@ -70,6 +72,110 @@ var host = Host.CreateDefaultBuilder(args)
 await host.RunAsync();
 ```
 
+A client finds the gateways through the same membership data:
+
+```csharp
+var client = Host.CreateDefaultBuilder(args)
+	.UseOrleansClient(clientBuilder =>
+	{
+		clientBuilder
+			// Silos accept only clients of their own cluster
+			.Configure<ClusterOptions>(options =>
+			{
+				options.ClusterId = "dev";
+				options.ServiceId = "OrleansDemo";
+			})
+			// Find that cluster's gateways in RavenDB
+			.UseRavenDbClustering(options =>
+			{
+				options.Urls = new[] { "http://localhost:8080" };
+				options.DatabaseName = "OrleansDemo";
+				options.ClusterId = "dev";
+			});
+	}).Build();
+```
+
+### Grain directory
+
+The grain directory records which silo runs each grain activation. Use it for all grain types:
+
+```csharp
+siloBuilder.UseRavenDbGrainDirectoryAsDefault(options =>
+{
+	options.Urls = new[] { "http://localhost:8080" };
+	options.DatabaseName = "OrleansDemo";
+});
+```
+
+or register it under a name and opt in per grain type:
+
+```csharp
+siloBuilder.AddRavenDbGrainDirectory("ravendb", options =>
+{
+	options.Urls = new[] { "http://localhost:8080" };
+	options.DatabaseName = "OrleansDemo";
+});
+
+[GrainDirectory("ravendb")]
+public class PaymentGrain : Grain, IPaymentGrain
+{
+}
+```
+
+Grain types without the attribute keep Orleans' default directory, unless one is registered with
+`UseRavenDbGrainDirectoryAsDefault`.
+
+Each active grain is one compare-exchange value, with the key `{ClusterId}/directory/{SHA-256 of the grain ID}`.
+Compare-exchange writes go through the RavenDB cluster's consensus, so on a multi-node database two silos can't both
+register the same grain. When a silo stops without cleaning up and membership declares it dead, Orleans replaces or
+removes each of its entries the next time that grain is called. Entries have no expiry: the entry of a grain that is
+never called again stays in the database.
+
+### Transactions
+
+Transactional state (`ITransactionalState<T>`, Orleans' ACID transactions across grains) can be stored in RavenDB.
+Enable transactions on the silos and the clients, and register the storage:
+
+```csharp
+siloBuilder
+	.UseTransactions()
+	.AddRavenDbTransactionalStateStorageAsDefault(options =>
+	{
+		options.Urls = new[] { "http://localhost:8080" };
+		options.DatabaseName = "OrleansDemo";
+	});
+
+clientBuilder.UseTransactions();
+```
+
+`AddRavenDbTransactionalStateStorage("name", ...)` registers it under a name, for states declared with
+`[TransactionalState("state", "name")]`.
+
+Each grain's state is one document in the `TransactionalStates` collection, with the ID
+`TransactionalStates/{ServiceId}/{state name}/{SHA-256 of the grain ID}`: the committed state, the prepared states that
+are not committed yet, and Orleans' transaction metadata. Every store saves that document in one RavenDB transaction.
+The states are written with Orleans' JSON converters, not the document store's conventions, so grain IDs and grain
+references inside a state are kept, whatever document store is used.
+Document IDs are case-insensitive, so two state names (or service IDs) that differ only by case share one document.
+Keep `ServiceId` and state names short: in a cluster-wide transaction each document has a compare-exchange guard whose
+key holds the document ID, and compare-exchange keys are limited to 512 bytes.
+
+**Cluster-wide transactions are the default** (unlike grain storage, where they are opt-in). On a database with more
+than one node, two nodes can each accept a conflicting write; when they replicate, one of the writes is lost, even
+after Orleans reported its transaction as committed. A cluster-wide transaction is accepted by the RavenDB cluster's
+consensus, so only one of the writes succeeds. It costs an extra consensus step per store.
+
+Set `UseClusterWideTransactions = false` only when the database is on a single node (replication factor 1) and will
+stay there: single-node transactions are faster and safe there. Switching an existing database between the two modes
+is not supported.
+
+### Notes
+
+- A silo uses Orleans' `ClusterOptions.ClusterId` unless `ClusterId` is set on the provider's options; a client must set it in both `ClusterOptions` and `UseRavenDbClustering`.
+- When several services share one database, set the same `ServiceId` on their silos and clients.
+- A grain write or clear with a stale ETag throws `InconsistentStateException`.
+- Membership doesn't support sharded databases.
+- When upgrading from 1.0.x, stop all old silos before starting 10.4.2 silos: the two versions record silo heartbeats differently.
 
 ---
 

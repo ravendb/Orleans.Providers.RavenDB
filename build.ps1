@@ -23,9 +23,9 @@ CheckPrerequisites
 $PROJECT_DIR = Get-ScriptDirectory
 $RELEASE_DIR = [io.path]::Combine($PROJECT_DIR, "artifacts")
 
-$ORLEANS_SRC_DIR = [io.path]::Combine($PROJECT_DIR, "src", "Orleans.Providers.RavenDb")
+$ORLEANS_SRC_DIR = [io.path]::Combine($PROJECT_DIR, "src", "Orleans.Providers.RavenDB")
 $ORLEANS_OUT_DIR = [io.path]::Combine($ORLEANS_SRC_DIR, "bin", "Release")
-$ORLEANS_DLL_PATH = [io.path]::Combine($ORLEANS_OUT_DIR, "net8.0", "Orleans.Providers.RavenDb.dll")
+$ORLEANS_DLL_PATH = [io.path]::Combine($ORLEANS_OUT_DIR, "net10.0", "Orleans.Providers.RavenDB.dll")
 
 # Ensure artifacts directory exists
 New-Item -Path $RELEASE_DIR -Type Directory -Force
@@ -46,7 +46,7 @@ UpdateSourceWithBuildInfo $PROJECT_DIR $version
 BuildProject $ORLEANS_SRC_DIR
 
 # Sign the built DLL (if needed)
-SignFile $PROJECT_DIR $ORLEANS_DLL_PATH $DryRunSign
+SignFile $ORLEANS_DLL_PATH $DryRunSign
 
 # Create NuGet package
 CreateNugetPackage $ORLEANS_SRC_DIR $RELEASE_DIR $version

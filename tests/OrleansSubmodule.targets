@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    Imported into every project of the test build (including the Orleans submodule's test kits and test projects)
+    through the CustomAfterMicrosoftCommonTargets property.
+    The submodule pins System.Text.Json 10.0.5, which has a high-severity vulnerability (GHSA-jhxf-6qff-p2jg,
+    CVE-2026-128145, fixed in 10.0.16). Its projects can't be edited here, so they are built with 10.0.16, together
+    with System.IO.Pipelines 10.0.16, which System.Text.Json 10.0.16 requires.
+  -->
+  <ItemGroup>
+    <PackageVersion Update="System.Text.Json;System.IO.Pipelines" Version="10.0.16" />
+    <PackageReference Update="System.Text.Json;System.IO.Pipelines" VersionOverride="10.0.16" />
+  </ItemGroup>
+</Project>

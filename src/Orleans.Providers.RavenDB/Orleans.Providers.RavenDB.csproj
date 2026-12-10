@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<TargetFramework>net8.0</TargetFramework>
+		<TargetFramework>net10.0</TargetFramework>
 		<RootNamespace>Orleans.Providers.RavenDb</RootNamespace>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<Nullable>enable</Nullable>
@@ -11,6 +11,7 @@
 	<ItemGroup>
 		<PackageReference Include="RavenDB.Client" />
 		<PackageReference Include="Microsoft.Orleans.Reminders" />
+		<PackageReference Include="Microsoft.Orleans.Transactions" />
 		<PackageReference Include="Microsoft.Orleans.Sdk" PrivateAssets="all" />
 	</ItemGroup>
 
