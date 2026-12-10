@@ -17,9 +17,9 @@ function UpdateCsprojAndNuspecWithVersionInfo ($projectDir, $version) {
     Write-Host "Updating version in Directory.build.props..."
     
     $src = Join-Path $projectDir -ChildPath "src"
-    $csprojFile = Join-Path $src -ChildPath "Orleans.Providers.RavenDb/Orleans.Providers.RavenDb.csproj"
+    $propsFile = Join-Path $src -ChildPath "Directory.Build.props"
 
-    UpdateVersionInFile $csprojFile $version
+    UpdateVersionInFile $propsFile $version
 }
 
 function UpdateVersionInFile ($file, $version) {

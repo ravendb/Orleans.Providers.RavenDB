@@ -1,9 +1,9 @@
 <MudDialog>
     <DialogContent>
         <MudForm @ref="_form" Model=@Product autocomplete="off">
-            <MudTextField Label="Name" HelperText="Product name"
+            <MudTextField Label="Name" HelperText="Product name" Required="true"
                           @bind-Value="Product.Name" For="@(() => Product.Name)" autocomplete="off" />
-            <MudTextField Label="Description" HelperText="Product description"
+            <MudTextField Label="Description" HelperText="Product description" Required="true"
                           @bind-Value="Product.Description" For="@(() => Product.Description)" autocomplete="off" />
             <MudSelect T="ProductCategory" Label="Category" Variant=Variant.Text AnchorOrigin=Origin.BottomCenter>
                 @foreach (var category in Enum.GetValues<ProductCategory>())
@@ -42,7 +42,7 @@
 
     public ProductDetails Product { get; set; } = new();
 
-    [CascadingParameter] MudDialogInstance MudDialog { get; set; } = null!;
+    [CascadingParameter] IMudDialogInstance MudDialog { get; set; } = null!;
 
     [Parameter, EditorRequired]
     public EventCallback<ProductDetails> ProductUpdated { get; set; }
@@ -50,12 +50,12 @@
     [Inject]
     public IDialogService DialogService { get; set; } = null!;
 
-    public void Open(string title, Func<ProductDetails, Task> onProductUpdated) =>
-        DialogService.Show<ManageProductModal>(
-            title, new DialogParameters()
+    public async Task Open(string title, Func<ProductDetails, Task> onProductUpdated) =>
+        await DialogService.ShowAsync<ManageProductModal>(
+            title, new DialogParameters<ManageProductModal>()
             {
-                { 
-                    nameof(ProductUpdated),
+                {
+                    x => x.ProductUpdated,
                     new EventCallbackFactory().Create(
                         this, new Func<ProductDetails, Task>(onProductUpdated)) 
                 }
@@ -69,18 +69,16 @@
         StateHasChanged();
     }
 
-    private Task Save()
+    private async Task Save()
     {
         if (_form is not null)
         {
-            _form.Validate();
+            await _form.ValidateAsync();
             if (_form.IsValid)
             {
-                return OnValidSubmitAsync();
+                await OnValidSubmitAsync();
             }
         }
-
-        return Task.CompletedTask;
     }
 
     private async Task OnValidSubmitAsync()

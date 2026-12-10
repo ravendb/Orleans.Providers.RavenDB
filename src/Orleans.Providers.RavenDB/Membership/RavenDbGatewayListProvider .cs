@@ -33,8 +33,13 @@ public class RavenDbGatewayListProvider : IGatewayListProvider
         _logger = logger;
     }
 
-    public Task InitializeGatewayListProvider()
+    public Task InitializeGatewayListProvider() => InitializeGatewayListProviderAsync(CancellationToken.None);
+
+    public Task InitializeGatewayListProviderAsync(CancellationToken cancellationToken = default)
     {
+        // Creating the DocumentStore makes no network call, so there is nothing to pass the token to.
+        cancellationToken.ThrowIfCancellationRequested();
+
         try
         {
             if (_options.DocumentStore != null)
@@ -68,22 +73,31 @@ public class RavenDbGatewayListProvider : IGatewayListProvider
     /// Retrieves a list of currently active gateway URIs from RavenDB.
     /// </summary>
     /// <returns>A list of URIs pointing to active Orleans gateways.</returns>
-    public async Task<IList<Uri>> GetGateways()
+    public Task<IList<Uri>> GetGateways() => GetGatewaysAsync(CancellationToken.None);
+
+    /// <inheritdoc cref="GetGateways()"/>
+    public async Task<IList<Uri>> GetGatewaysAsync(CancellationToken cancellationToken = default)
     {
         _logger.LogDebug("Retrieving active gateways from RavenDB for ClusterId='{ClusterId}'", _options.ClusterId);
 
         try
         {
             using var session = _documentStore!.OpenAsyncSession(_options.DatabaseName);
-            var gateways = await session.Query<MembershipEntryDocument, RavenDbMembershipTable.MembershipByClusterIdAliveTimeStatusAndPort>()
-                .Where(entry => entry.ClusterId == _options.ClusterId && entry.Status == SiloStatus.Active.ToString() && entry.ProxyPort > 0)
-                .ToListAsync();
+            var query = session.Query<MembershipEntryDocument, RavenDbMembershipTable.MembershipByClusterIdAliveTimeStatusAndPort>()
+                .Where(entry => entry.ClusterId == _options.ClusterId && entry.Status == SiloStatus.Active.ToString() && entry.ProxyPort > 0);
+
+            // With a ServiceId, return only that service's gateways: other services may use the same ClusterId in the
+            // same database. Without one, the client matches by ClusterId only.
+            if (_options.ServiceId is { } serviceId)
+                query = query.Where(entry => entry.ServiceId == serviceId);
+
+            var gateways = await query.ToListAsync(cancellationToken);
 
             _logger.LogInformation("Retrieved {Count} active gateways from RavenDB", gateways.Count);
 
             return gateways.Select(ToGatewayUri).ToList();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Error retrieving active gateways from RavenDB for ClusterId='{ClusterId}'", _options.ClusterId);
             throw;

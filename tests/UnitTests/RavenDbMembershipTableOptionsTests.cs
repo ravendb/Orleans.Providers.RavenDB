@@ -1,6 +1,11 @@
 ﻿using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Orleans;
+using Orleans.Configuration;
+using Orleans.Hosting;
 using Orleans.Providers.RavenDb.Configuration;
 using Orleans.Providers.RavenDb.Membership;
 using Orleans.Runtime;
@@ -26,7 +31,7 @@ namespace UnitTests
 
             var exception = await Assert.ThrowsAsync<OrleansException> (async () =>
             {
-                await membershipTable.InitializeMembershipTable(true);
+                await membershipTable.InitializeMembershipTableAsync(true);
             });
             Assert.Contains("Database 'ShouldNotExist' does not exist", exception.Message);
         }
@@ -61,8 +66,8 @@ namespace UnitTests
             var membership1 = new RavenDbMembershipTable(options1, NullLogger<RavenDbMembershipTable>.Instance);
             var membership2 = new RavenDbMembershipTable(options2, NullLogger<RavenDbMembershipTable>.Instance);
 
-            await membership1.InitializeMembershipTable(true);
-            await membership2.InitializeMembershipTable(true);
+            await membership1.InitializeMembershipTableAsync(true);
+            await membership2.InitializeMembershipTableAsync(true);
 
             var siloEntry1 = new MembershipEntry
             {
@@ -76,10 +81,10 @@ namespace UnitTests
                 HostName = "NodeB"
             };
 
-            var tableVersion = new TableVersion(0, "init");
-
-            await membership1.InsertRow(siloEntry1, tableVersion);
-            await membership2.InsertRow(siloEntry2, tableVersion);
+            // Each service has its own table version, so each insert uses the version its own table reports.
+            var cancellationToken = TestContext.Current.CancellationToken;
+            Assert.True(await membership1.InsertRowAsync(siloEntry1, (await membership1.ReadAllAsync(cancellationToken)).Version.Next(), cancellationToken));
+            Assert.True(await membership2.InsertRowAsync(siloEntry2, (await membership2.ReadAllAsync(cancellationToken)).Version.Next(), cancellationToken));
 
             using (var session = documentStore.OpenAsyncSession())
             {
@@ -89,6 +94,52 @@ namespace UnitTests
                 var membershipDocs = await session.Query<MembershipEntryDocument>().ToListAsync();
                 Assert.Equal(2, membershipDocs.Count);
             }
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SiloMembership_WithoutClusterId_UsesClusterOptionsClusterId(bool withDocumentStore)
+        {
+            var options = GetSiloMembershipOptions(withDocumentStore, clusterOptionsClusterId: "cluster-from-orleans", providerClusterId: null);
+
+            Assert.Equal("cluster-from-orleans", options.ClusterId);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SiloMembership_WithClusterId_KeepsItsOwnClusterId(bool withDocumentStore)
+        {
+            var options = GetSiloMembershipOptions(withDocumentStore, clusterOptionsClusterId: "cluster-from-orleans", providerClusterId: "cluster-from-provider");
+
+            Assert.Equal("cluster-from-provider", options.ClusterId);
+        }
+
+        private static RavenDbMembershipOptions GetSiloMembershipOptions(bool withDocumentStore, string clusterOptionsClusterId, string? providerClusterId)
+        {
+            void Configure(RavenDbMembershipOptions o)
+            {
+                o.Urls = new[] { "http://localhost:8080" };
+                o.DatabaseName = "unused";
+                o.ClusterId = providerClusterId;
+            }
+
+            // The host is only built to resolve the options; it isn't started, so no server is needed, and the document
+            // store is never initialized.
+            using var documentStore = new DocumentStore();
+            using var host = Host.CreateDefaultBuilder()
+                .UseOrleans((_, siloBuilder) =>
+                {
+                    siloBuilder.Configure<ClusterOptions>(o => o.ClusterId = clusterOptionsClusterId);
+                    if (withDocumentStore)
+                        siloBuilder.UseRavenDbMembershipTable(documentStore, Configure);
+                    else
+                        siloBuilder.UseRavenDbMembershipTable(Configure);
+                })
+                .Build();
+
+            return host.Services.GetRequiredService<IOptions<RavenDbMembershipOptions>>().Value;
         }
     }
 }
