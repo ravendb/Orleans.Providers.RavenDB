@@ -6,6 +6,7 @@ using Orleans.TestingHost;
 using Orleans.Transactions;
 using Orleans.Transactions.Abstractions;
 using Orleans.Transactions.TestKit.xUnit;
+using Raven.Client.Exceptions.Database;
 using UnitTests.Grains;
 using UnitTests.Infrastructure;
 using Xunit;
@@ -102,6 +103,27 @@ public class RavenDbTransactionalStateStorageTests
         {
             SequenceId = sequenceId, TransactionId = $"t{sequenceId}", TimeStamp = DateTime.UtcNow, State = state
         };
+    }
+
+    // Orleans can't send RavenDB's exceptions across grains, so they arrive as OrleansException with RavenDB's type and message.
+    [Fact]
+    public async Task RavenDbErrors_AreWrappedInOrleansException()
+    {
+        var grainId = GrainId.Create("test", Guid.NewGuid().ToString("N"));
+        var storage = new RavenDbTransactionalStateStorage<TestState>(
+            _fixture.DocumentStore,
+            $"missing-{Guid.NewGuid():N}",
+            $"TransactionalStates/test/state/{grainId.Key}",
+            grainId,
+            _useClusterWideTransactions,
+            _fixture.OrleansJson,
+            NullLogger.Instance);
+
+        var load = await Assert.ThrowsAsync<OrleansException>(storage.Load);
+        var store = await Assert.ThrowsAsync<OrleansException>(() => storage.Store(null, new TransactionalStateMetaData(), null, null, null));
+
+        Assert.Contains(nameof(DatabaseDoesNotExistException), load.InnerException?.Message);
+        Assert.Contains(nameof(DatabaseDoesNotExistException), store.InnerException?.Message);
     }
 
     public class StateWithOrleansTypes
