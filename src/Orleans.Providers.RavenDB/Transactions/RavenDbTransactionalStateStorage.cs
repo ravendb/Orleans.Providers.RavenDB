@@ -23,6 +23,7 @@ namespace Orleans.Providers.RavenDb.Transactions
         private const string WriteStampMetadataKey = "Orleans-Write-Stamp";
 
         private readonly IDocumentStore _documentStore;
+        private readonly string _databaseName;
         private readonly string _documentId;
         private readonly GrainId _grainId;
         private readonly bool _useClusterWideTransactions;
@@ -31,6 +32,7 @@ namespace Orleans.Providers.RavenDb.Transactions
 
         public RavenDbTransactionalStateStorage(
             IDocumentStore documentStore,
+            string databaseName,
             string documentId,
             GrainId grainId,
             bool useClusterWideTransactions,
@@ -38,6 +40,7 @@ namespace Orleans.Providers.RavenDb.Transactions
             ILogger logger)
         {
             _documentStore = documentStore;
+            _databaseName = databaseName;
             _documentId = documentId;
             _grainId = grainId;
             _useClusterWideTransactions = useClusterWideTransactions;
@@ -48,7 +51,7 @@ namespace Orleans.Providers.RavenDb.Transactions
         public async Task<TransactionalStorageLoadResponse<TState>> Load()
         {
             // The whole state is one document, so one read returns a consistent view of it.
-            using var session = _documentStore.OpenAsyncSession();
+            using var session = _documentStore.OpenAsyncSession(_databaseName);
             var document = await session.LoadAsync<TransactionalStateDocument<TState>>(_documentId);
             if (document == null)
                 return new TransactionalStorageLoadResponse<TState>();
@@ -75,8 +78,8 @@ namespace Orleans.Providers.RavenDb.Transactions
                 // Cluster-wide: the document's atomic guard makes the save fail if any node changed the document after
                 // the load below. Single-node: Writes mode makes this node reject the save in that case.
                 using var session = _documentStore.OpenAsyncSession(_useClusterWideTransactions
-                    ? new SessionOptions { TransactionMode = TransactionMode.ClusterWide }
-                    : new SessionOptions { OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes });
+                    ? new SessionOptions { Database = _databaseName, TransactionMode = TransactionMode.ClusterWide }
+                    : new SessionOptions { Database = _databaseName, OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes });
 
                 // A cluster-wide session doesn't accept a change vector on store, so compare it here. A null ETag means
                 // the caller saw no document, so any existing document is a conflict, with or without an atomic guard.

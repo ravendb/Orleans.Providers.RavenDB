@@ -122,6 +122,7 @@ public class RavenDbTransactionalStateStorageTests
         var storage = new RavenDbTransactionalStateStorage<TestState>(
             // A plain store with default conventions: the storage must not depend on the store's serialization settings.
             fixture.DocumentStore,
+            fixture.TestDatabaseName,
             documentId,
             grainId,
             useClusterWideTransactions,
