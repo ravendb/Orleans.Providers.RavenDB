@@ -7,12 +7,11 @@ namespace Orleans.Providers.RavenDb.Transactions
     /// single atomic save and the document's change vector is the state's ETag.
     /// </summary>
     /// <remarks>
-    /// Orleans' own parts (the metadata and each pending state's transaction manager) are kept as JSON written with
-    /// Orleans' JSON settings, so they round-trip whatever serialization conventions the document store uses.
+    /// The states, the metadata and each pending state's transaction manager are kept as JSON written with Orleans' JSON
+    /// settings, so Orleans types inside them (grain IDs, grain references) round-trip whatever serialization conventions
+    /// the document store uses.
     /// </remarks>
-    /// <typeparam name="TState">The transactional state type.</typeparam>
-    internal sealed class TransactionalStateDocument<TState>
-        where TState : class, new()
+    internal sealed class TransactionalStateDocument
     {
         /// <summary>
         /// The RavenDB collection of every transactional state document, whatever the state type.
@@ -31,9 +30,9 @@ namespace Orleans.Providers.RavenDb.Transactions
         public long CommittedSequenceId { get; set; }
 
         /// <summary>
-        /// The last committed state.
+        /// The last committed state, as Orleans' JSON; null while nothing has been committed.
         /// </summary>
-        public TState CommittedState { get; set; } = new();
+        public JObject? CommittedState { get; set; }
 
         /// <summary>
         /// The prepared states that are not committed yet, in ascending sequence ID order.
@@ -61,7 +60,10 @@ namespace Orleans.Providers.RavenDb.Transactions
             /// </summary>
             public JObject? TransactionManager { get; set; }
 
-            public TState State { get; set; } = null!;
+            /// <summary>
+            /// The prepared state, as Orleans' JSON.
+            /// </summary>
+            public JObject? State { get; set; }
         }
     }
 }
