@@ -1,5 +1,3 @@
-using System.Buffers;
-using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Orleans.Configuration;
@@ -26,7 +24,6 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
     {
         // A conditional put fails only when another silo changed the same entry in between, so a few attempts are plenty.
         private const int MaxRegisterAttempts = 5;
-        private const int StackallocThreshold = 512;
 
         private readonly RavenDbGrainDirectoryOptions _options;
         private readonly ILogger<RavenDbGrainDirectory> _logger;
@@ -252,36 +249,6 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             }
         }
 
-        // The hash input is the grain ID's raw bytes: its type, '/', then its key.
-        private string GetKey(GrainId grainId)
-        {
-            var type = grainId.Type.AsSpan();
-            var grainKey = grainId.Key.AsSpan();
-            var length = type.Length + 1 + grainKey.Length;
-
-            byte[]? rented = null;
-            Span<byte> buffer = length <= StackallocThreshold
-                ? stackalloc byte[length]
-                : rented = ArrayPool<byte>.Shared.Rent(length);
-            try
-            {
-                type.CopyTo(buffer);
-                buffer[type.Length] = (byte)'/';
-                grainKey.CopyTo(buffer[(type.Length + 1)..]);
-
-                Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
-                SHA256.HashData(buffer[..length], hash);
-
-                Span<char> hex = stackalloc char[SHA256.HashSizeInBytes * 2];
-                Convert.TryToHexStringLower(hash, hex, out _);
-
-                return string.Concat(_keyPrefix.AsSpan(), hex);
-            }
-            finally
-            {
-                if (rented is not null)
-                    ArrayPool<byte>.Shared.Return(rented);
-            }
-        }
+        private string GetKey(GrainId grainId) => GrainIdHash.AppendTo(_keyPrefix, grainId);
     }
 }
