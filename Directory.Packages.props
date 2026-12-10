@@ -12,6 +12,7 @@
     <PackageVersion Include="Microsoft.Orleans.Sdk" Version="10.4.2" />
     <PackageVersion Include="Microsoft.Orleans.Core.Abstractions" Version="10.4.2" />
     <PackageVersion Include="Microsoft.Orleans.Reminders" Version="10.4.2" />
+    <PackageVersion Include="Microsoft.Orleans.Transactions" Version="10.4.2" />
     <PackageVersion Include="Microsoft.Orleans.CodeGenerator" Version="10.4.2" />
     <PackageVersion Include="Microsoft.Orleans.Clustering.Cosmos" Version="10.4.2" />
     <PackageVersion Include="Microsoft.Orleans.Persistence.Cosmos" Version="10.4.2" />
