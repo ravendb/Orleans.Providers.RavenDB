@@ -156,6 +156,9 @@ Each grain's state is one document in the `TransactionalStates` collection, with
 are not committed yet, and Orleans' transaction metadata. Every store saves that document in one RavenDB transaction.
 The states are written with Orleans' JSON converters, not the document store's conventions, so grain IDs and grain
 references inside a state are kept, whatever document store is used.
+Document IDs are case-insensitive, so two state names (or service IDs) that differ only by case share one document.
+Keep `ServiceId` and state names short: in a cluster-wide transaction each document has a compare-exchange guard whose
+key holds the document ID, and compare-exchange keys are limited to 512 bytes.
 
 **Cluster-wide transactions are the default** (unlike grain storage, where they are opt-in). On a database with more
 than one node, two nodes can each accept a conflicting write; when they replicate, one of the writes is lost, even
