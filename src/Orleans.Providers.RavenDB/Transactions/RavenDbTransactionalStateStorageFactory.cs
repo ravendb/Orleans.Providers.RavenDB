@@ -74,8 +74,12 @@ namespace Orleans.Providers.RavenDb.Transactions
             _name = name;
             _options = options;
             _serviceId = clusterOptions.Value.ServiceId;
-            // Orleans' parts of the state (metadata, participants) hold grain references, which need Orleans' converters.
-            _orleansJson = JsonSerializer.Create(TransactionalStateFactory.GetJsonSerializerSettings(services));
+            // The states, the metadata and the participants can hold grain IDs and grain references, which need Orleans'
+            // converters. Type names are written only where the declared type isn't enough (TypeNameHandling.All would
+            // add one to every object, tie the stored data to the class names and accept only types known to Orleans).
+            var jsonSettings = TransactionalStateFactory.GetJsonSerializerSettings(services);
+            jsonSettings.TypeNameHandling = TypeNameHandling.Auto;
+            _orleansJson = JsonSerializer.Create(jsonSettings);
             _loggerFactory = loggerFactory;
             _logger = loggerFactory.CreateLogger<RavenDbTransactionalStateStorageFactory>();
         }
@@ -94,7 +98,7 @@ namespace Orleans.Providers.RavenDb.Transactions
             return new RavenDbTransactionalStateStorage<TState>(
                 _documentStore,
                 _databaseName,
-                GrainIdHash.AppendTo($"{TransactionalStateDocument<TState>.CollectionName}/{_serviceId}/{stateName}/", grainId),
+                GrainIdHash.AppendTo($"{TransactionalStateDocument.CollectionName}/{_serviceId}/{stateName}/", grainId),
                 grainId,
                 _options.UseClusterWideTransactions,
                 _orleansJson,

@@ -154,6 +154,8 @@ clientBuilder.UseTransactions();
 Each grain's state is one document in the `TransactionalStates` collection, with the ID
 `TransactionalStates/{ServiceId}/{state name}/{SHA-256 of the grain ID}`: the committed state, the prepared states that
 are not committed yet, and Orleans' transaction metadata. Every store saves that document in one RavenDB transaction.
+The states are written with Orleans' JSON converters, not the document store's conventions, so grain IDs and grain
+references inside a state are kept, whatever document store is used.
 
 **Cluster-wide transactions are the default** (unlike grain storage, where they are opt-in). On a database with more
 than one node, two nodes can each accept a conflicting write; when they replicate, one of the writes is lost, even

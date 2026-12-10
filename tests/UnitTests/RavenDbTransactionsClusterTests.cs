@@ -3,6 +3,7 @@ using System.Text;
 using Orleans;
 using Orleans.Runtime;
 using Orleans.Transactions;
+using Newtonsoft.Json.Linq;
 using Raven.Client;
 using UnitTests.Grains;
 using UnitTests.Infrastructure;
@@ -93,8 +94,10 @@ public class RavenDbTransactionsClusterTests : IClassFixture<RavenDbTransactions
         {
             using var session = _fixture.DocumentStore.OpenAsyncSession();
             var document = await session.LoadAsync<StoredAccountDocument>(documentId, cancellationToken);
-            if (document?.CommittedState?.Value == 100)
+            if (document?.CommittedState?["Value"]?.Value<int>() == 100)
             {
+                // Plain JSON: a type name only where the declared type isn't enough, so none here.
+                Assert.Equal("""{"Value":100}""", document.CommittedState.ToString(Newtonsoft.Json.Formatting.None));
                 Assert.Equal(grainId.ToString(), document.GrainId);
                 Assert.Equal("TransactionalStates", session.Advanced.GetMetadataFor(document)[Constants.Documents.Metadata.Collection]);
                 return;
@@ -117,6 +120,6 @@ public class RavenDbTransactionsClusterTests : IClassFixture<RavenDbTransactions
     {
         public string GrainId { get; set; } = null!;
 
-        public AccountBalance? CommittedState { get; set; }
+        public JObject? CommittedState { get; set; }
     }
 }
