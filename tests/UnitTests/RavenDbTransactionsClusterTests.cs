@@ -33,8 +33,8 @@ public class RavenDbTransactionsClusterTests : IClassFixture<RavenDbTransactions
 
         await Transfer(from, to, 30);
 
-        Assert.Equal(70, await Account(from).GetBalance());
-        Assert.Equal(30, await Account(to).GetBalance());
+        Assert.Equal(70, await StoredBalance(from));
+        Assert.Equal(30, await StoredBalance(to));
     }
 
     [Fact]
@@ -46,8 +46,8 @@ public class RavenDbTransactionsClusterTests : IClassFixture<RavenDbTransactions
         // The withdraw fails, so the deposit that ran in the same transaction must not be committed either.
         await Assert.ThrowsAnyAsync<Exception>(() => Transfer(from, to, 500));
 
-        Assert.Equal(100, await Account(from).GetBalance());
-        Assert.Equal(0, await Account(to).GetBalance());
+        Assert.Equal(100, await StoredBalance(from));
+        Assert.Equal(0, await StoredBalance(to));
     }
 
     [Fact]
@@ -72,8 +72,8 @@ public class RavenDbTransactionsClusterTests : IClassFixture<RavenDbTransactions
         var committed = results.Count(result => result);
 
         Assert.True(committed > 0, "No transfer committed.");
-        Assert.Equal(100 - committed, await Account(from).GetBalance());
-        Assert.Equal(committed, await Account(to).GetBalance());
+        Assert.Equal(100 - committed, await StoredBalance(from));
+        Assert.Equal(committed, await StoredBalance(to));
     }
 
     [Fact]
@@ -111,6 +111,13 @@ public class RavenDbTransactionsClusterTests : IClassFixture<RavenDbTransactions
     private static string NewAccount() => Guid.NewGuid().ToString("N");
 
     private IBankAccountGrain Account(string id) => _fixture.HostedCluster.GrainFactory.GetGrain<IBankAccountGrain>(id);
+
+    // Deactivates the account first, so the balance comes from a new activation that loaded it from RavenDB, not from memory.
+    private async Task<int> StoredBalance(string id)
+    {
+        await Account(id).Deactivate();
+        return await Account(id).GetBalance();
+    }
 
     private Task Transfer(string from, string to, int amount) =>
         _fixture.HostedCluster.GrainFactory.GetGrain<IMoneyTransferGrain>(0).Transfer(from, to, amount);
