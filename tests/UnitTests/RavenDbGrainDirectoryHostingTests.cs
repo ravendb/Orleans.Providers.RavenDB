@@ -56,6 +56,7 @@ public class RavenDbGrainDirectoryHostingTests
 
         Assert.IsType<RavenDbGrainDirectory>(host.Services.GetRequiredKeyedService<IGrainDirectory>("ravendb"));
         Assert.Equal("Directory", options.DatabaseName);
+        Assert.NotNull(options.Urls);
         Assert.Equal(["http://127.0.0.1:1"], options.Urls);
     }
 
@@ -76,6 +77,7 @@ public class RavenDbGrainDirectoryHostingTests
 
         Assert.IsType<RavenDbGrainDirectory>(host.Services.GetRequiredKeyedService<IGrainDirectory>("ravendb"));
         Assert.Equal("Directory", options.DatabaseName);
+        Assert.NotNull(options.Urls);
         Assert.Equal(["http://127.0.0.1:1"], options.Urls);
     }
 
