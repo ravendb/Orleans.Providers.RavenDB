@@ -11,6 +11,7 @@
 	<ItemGroup>
 		<PackageReference Include="RavenDB.Client" />
 		<PackageReference Include="Microsoft.Orleans.Reminders" />
+		<PackageReference Include="Microsoft.Orleans.Transactions" />
 		<PackageReference Include="Microsoft.Orleans.Sdk" PrivateAssets="all" />
 	</ItemGroup>
 
