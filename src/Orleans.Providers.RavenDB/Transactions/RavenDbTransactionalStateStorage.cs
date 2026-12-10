@@ -54,6 +54,12 @@ namespace Orleans.Providers.RavenDb.Transactions
             JsonSerializer orleansJson,
             ILogger logger)
         {
+            ArgumentNullException.ThrowIfNull(documentStore);
+            ArgumentNullException.ThrowIfNull(databaseName);
+            ArgumentNullException.ThrowIfNull(documentId);
+            ArgumentNullException.ThrowIfNull(orleansJson);
+            ArgumentNullException.ThrowIfNull(logger);
+
             _documentStore = documentStore;
             _databaseName = databaseName;
             _documentId = documentId;
