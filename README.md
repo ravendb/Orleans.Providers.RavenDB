@@ -76,18 +76,26 @@ A client finds the gateways through the same membership data:
 var client = Host.CreateDefaultBuilder(args)
 	.UseOrleansClient(clientBuilder =>
 	{
-		clientBuilder.UseRavenDbClustering(options =>
-		{
-			options.Urls = new[] { "http://localhost:8080" };
-			options.DatabaseName = "OrleansDemo";
-			options.ClusterId = "dev";
-		});
+		clientBuilder
+			// Silos accept only clients of their own cluster
+			.Configure<ClusterOptions>(options =>
+			{
+				options.ClusterId = "dev";
+				options.ServiceId = "OrleansDemo";
+			})
+			// Find that cluster's gateways in RavenDB
+			.UseRavenDbClustering(options =>
+			{
+				options.Urls = new[] { "http://localhost:8080" };
+				options.DatabaseName = "OrleansDemo";
+				options.ClusterId = "dev";
+			});
 	}).Build();
 ```
 
 ### Notes
 
-- A silo uses Orleans' `ClusterOptions.ClusterId` unless `ClusterId` is set on the provider's options; a client must set it.
+- A silo uses Orleans' `ClusterOptions.ClusterId` unless `ClusterId` is set on the provider's options; a client must set it in both `ClusterOptions` and `UseRavenDbClustering`.
 - When several services share one database, set the same `ServiceId` on their silos and clients.
 - A grain write or clear with a stale ETag throws `InconsistentStateException`.
 - Membership doesn't support sharded databases.
