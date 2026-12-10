@@ -14,6 +14,9 @@ public interface IBankAccountGrain : IGrainWithStringKey
 
     [Transaction(TransactionOption.CreateOrJoin)]
     Task<int> GetBalance();
+
+    // Not transactional: the next call gets a new activation, which loads the balance from storage.
+    Task Deactivate();
 }
 
 public interface IMoneyTransferGrain : IGrainWithIntegerKey
@@ -52,6 +55,12 @@ public class BankAccountGrain : Grain, IBankAccountGrain
     });
 
     public Task<int> GetBalance() => _balance.PerformRead(balance => balance.Value);
+
+    public Task Deactivate()
+    {
+        DeactivateOnIdle();
+        return Task.CompletedTask;
+    }
 }
 
 [StatelessWorker]
