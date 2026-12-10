@@ -136,7 +136,8 @@ namespace Orleans.Providers.RavenDb.Transactions
                 _ownsDocumentStore = true;
             }
 
-            _databaseName = _options.DatabaseName ?? _documentStore.Database;
+            // Like the validator, an empty DatabaseName means "not set".
+            _databaseName = string.IsNullOrEmpty(_options.DatabaseName) ? _documentStore.Database : _options.DatabaseName;
 
             if (_options.EnsureDatabaseExists)
                 await RavenDbDatabaseInitializer.EnsureDatabaseExistsAsync(_documentStore, _databaseName, cancellationToken);
