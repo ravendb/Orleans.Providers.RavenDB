@@ -1,7 +1,11 @@
 using Microsoft.Extensions.Logging;
 using Orleans.Runtime;
+using Orleans.Storage;
 using Orleans.Transactions.Abstractions;
+using Raven.Client;
 using Raven.Client.Documents;
+using Raven.Client.Documents.Session;
+using Raven.Client.Exceptions;
 
 namespace Orleans.Providers.RavenDb.Transactions
 {
@@ -13,6 +17,8 @@ namespace Orleans.Providers.RavenDb.Transactions
     public class RavenDbTransactionalStateStorage<TState> : ITransactionalStateStorage<TState>
         where TState : class, new()
     {
+        private const string WriteStampMetadataKey = "Orleans-Write-Stamp";
+
         private readonly IDocumentStore _documentStore;
         private readonly string _documentId;
         private readonly GrainId _grainId;
@@ -33,13 +39,149 @@ namespace Orleans.Providers.RavenDb.Transactions
             _logger = logger;
         }
 
-        public Task<TransactionalStorageLoadResponse<TState>> Load() => throw new NotImplementedException();
+        public async Task<TransactionalStorageLoadResponse<TState>> Load()
+        {
+            // The whole state is one document, so one read returns a consistent view of it.
+            using var session = _documentStore.OpenAsyncSession();
+            var document = await session.LoadAsync<TransactionalStateDocument<TState>>(_documentId);
+            if (document == null)
+                return new TransactionalStorageLoadResponse<TState>();
 
-        public Task<string> Store(
+            return new TransactionalStorageLoadResponse<TState>(
+                session.Advanced.GetChangeVectorFor(document),
+                document.CommittedState,
+                document.CommittedSequenceId,
+                document.Metadata,
+                document.PendingStates);
+        }
+
+        public async Task<string> Store(
             string? expectedETag,
             TransactionalStateMetaData metadata,
             List<PendingTransactionState<TState>>? statesToPrepare,
             long? commitUpTo,
-            long? abortAfter) => throw new NotImplementedException();
+            long? abortAfter)
+        {
+            ArgumentNullException.ThrowIfNull(metadata);
+
+            try
+            {
+                // Cluster-wide: the document's atomic guard makes the save fail if any node changed the document after
+                // the load below. Single-node: Writes mode makes this node reject the save in that case.
+                using var session = _documentStore.OpenAsyncSession(_useClusterWideTransactions
+                    ? new SessionOptions { TransactionMode = TransactionMode.ClusterWide }
+                    : new SessionOptions { OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes });
+
+                // A cluster-wide session doesn't accept a change vector on store, so compare it here. A null ETag means
+                // the caller saw no document, so any existing document is a conflict, with or without an atomic guard.
+                var document = await session.LoadAsync<TransactionalStateDocument<TState>>(_documentId);
+                var currentETag = document == null ? null : session.Advanced.GetChangeVectorFor(document);
+                if (currentETag != expectedETag)
+                    throw new InconsistentStateException(
+                        $"Transactional state of grain {_grainId} was changed since it was loaded.", expectedETag, currentETag);
+
+                if (document == null)
+                {
+                    document = new TransactionalStateDocument<TState> { GrainId = _grainId.ToString() };
+                    await session.StoreAsync(document, _documentId);
+                    session.Advanced.GetMetadataFor(document)[Constants.Documents.Metadata.Collection] =
+                        TransactionalStateDocument<TState>.CollectionName;
+                }
+
+                ApplyChanges(document, metadata, statesToPrepare, commitUpTo, abortAfter);
+
+                // The session skips saving an unchanged document, so storing the same values would keep the change
+                // vector (the ETag). Bump a metadata stamp on every store: Orleans expects a new ETag after each one.
+                var documentMetadata = session.Advanced.GetMetadataFor(document);
+                var stamp = documentMetadata.ContainsKey(WriteStampMetadataKey) ? documentMetadata.GetLong(WriteStampMetadataKey) : 0;
+                documentMetadata[WriteStampMetadataKey] = stamp + 1;
+
+                await session.SaveChangesAsync();
+                return session.Advanced.GetChangeVectorFor(document);
+            }
+            catch (ConcurrencyException ex)
+            {
+                _logger.LogWarning(ex, "Concurrency conflict storing the transactional state of grain {GrainId}", _grainId);
+                // Carried as a plain exception: Orleans has no codec for RavenDB's ConcurrencyException when the
+                // exception crosses a grain boundary.
+                throw new InconsistentStateException(
+                    $"Transactional state of grain {_grainId} was changed since it was loaded: {ex.Message}",
+                    new Exception($"{ex.GetType().FullName}: {ex.Message}"));
+            }
+        }
+
+        // Applies one store to the document, in Orleans' order: drop aborted versions, add or replace prepared versions,
+        // then move the commit point and drop the versions it covers.
+        private static void ApplyChanges(
+            TransactionalStateDocument<TState> document,
+            TransactionalStateMetaData metadata,
+            List<PendingTransactionState<TState>>? statesToPrepare,
+            long? commitUpTo,
+            long? abortAfter)
+        {
+            var pending = document.PendingStates;
+
+            if (abortAfter.HasValue)
+            {
+                while (pending.Count > 0 && pending[^1].SequenceId > abortAfter.Value)
+                    pending.RemoveAt(pending.Count - 1);
+            }
+
+            // Versions at or below the new commit point are never pending again, so they aren't stored.
+            var obsoleteBefore = commitUpTo ?? document.CommittedSequenceId;
+            if (statesToPrepare != null)
+            {
+                foreach (var state in statesToPrepare)
+                {
+                    if (state.SequenceId < obsoleteBefore)
+                        continue;
+
+                    var index = FindIndex(pending, state.SequenceId, out var found);
+                    if (found)
+                        pending[index] = state;
+                    else
+                        pending.Insert(index, state);
+                }
+            }
+
+            document.Metadata = metadata;
+
+            if (commitUpTo.HasValue && commitUpTo.Value > document.CommittedSequenceId)
+            {
+                var index = FindIndex(pending, commitUpTo.Value, out var found);
+                if (!found)
+                    throw new InvalidOperationException(
+                        $"Cannot commit up to sequence ID {commitUpTo.Value}: no prepared state has that sequence ID.");
+
+                document.CommittedState = pending[index].State;
+                document.CommittedSequenceId = commitUpTo.Value;
+                pending.RemoveRange(0, index + 1);
+            }
+        }
+
+        // Pending states are kept in ascending sequence ID order. Returns the index of the given sequence ID, or the
+        // index where it would be inserted.
+        private static int FindIndex(List<PendingTransactionState<TState>> pending, long sequenceId, out bool found)
+        {
+            int low = 0, high = pending.Count - 1;
+            while (low <= high)
+            {
+                var middle = low + (high - low) / 2;
+                var current = pending[middle].SequenceId;
+                if (current == sequenceId)
+                {
+                    found = true;
+                    return middle;
+                }
+
+                if (current < sequenceId)
+                    low = middle + 1;
+                else
+                    high = middle - 1;
+            }
+
+            found = false;
+            return low;
+        }
     }
 }
