@@ -52,7 +52,16 @@ namespace Orleans.Providers.RavenDb.Transactions
         {
             // The whole state is one document, so one read returns a consistent view of it.
             using var session = _documentStore.OpenAsyncSession(_databaseName);
-            var document = await session.LoadAsync<TransactionalStateDocument>(_documentId);
+            TransactionalStateDocument? document;
+            try
+            {
+                document = await session.LoadAsync<TransactionalStateDocument>(_documentId);
+            }
+            catch (RavenException ex)
+            {
+                throw Failure("load", ex);
+            }
+
             if (document == null)
                 return new TransactionalStorageLoadResponse<TState>();
 
@@ -111,13 +120,28 @@ namespace Orleans.Providers.RavenDb.Transactions
             catch (ConcurrencyException ex)
             {
                 _logger.LogWarning(ex, "Concurrency conflict storing the transactional state of grain {GrainId}", _grainId);
-                // Carried as a plain exception: Orleans has no codec for RavenDB's ConcurrencyException when the
-                // exception crosses a grain boundary.
                 throw new InconsistentStateException(
                     $"Transactional state of grain {_grainId} was changed since it was loaded: {ex.Message}",
-                    new Exception($"{ex.GetType().FullName}: {ex.Message}"));
+                    ToPlainException(ex));
+            }
+            catch (RavenException ex)
+            {
+                throw Failure("store", ex);
             }
         }
+
+        // Logs a RavenDB failure and returns it as an OrleansException, like the other providers in this package.
+        private OrleansException Failure(string operation, RavenException exception)
+        {
+            _logger.LogError(exception, "RavenDB transactional state {Operation} failed for grain {GrainId}", operation, _grainId);
+            return new OrleansException(
+                $"RavenDB transactional state {operation} failed for grain {_grainId}.", ToPlainException(exception));
+        }
+
+        // The error reaches the caller through a grain call, and Orleans serializes only exceptions of its allowed
+        // namespaces (Microsoft, System and Azure by default), so RavenDB's exception travels as its type and message.
+        private static Exception ToPlainException(RavenException exception) =>
+            new($"{exception.GetType().FullName}: {exception.Message}");
 
         // Applies one store to the document, in Orleans' order: drop aborted versions, add or replace prepared versions,
         // then move the commit point and drop the versions it covers.
