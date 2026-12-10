@@ -49,10 +49,19 @@ namespace Orleans.Providers.RavenDb.Transactions
         /// </summary>
         public sealed class PendingState
         {
+            /// <summary>
+            /// The state's sequence ID: a later version of the state has a higher one.
+            /// </summary>
             public long SequenceId { get; set; }
 
+            /// <summary>
+            /// The ID of the transaction that prepared the state.
+            /// </summary>
             public string TransactionId { get; set; } = null!;
 
+            /// <summary>
+            /// The transaction's timestamp.
+            /// </summary>
             public DateTime TimeStamp { get; set; }
 
             /// <summary>

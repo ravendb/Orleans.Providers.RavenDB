@@ -30,6 +30,21 @@ namespace Orleans.Providers.RavenDb.Transactions
         private readonly JsonSerializer _orleansJson;
         private readonly ILogger _logger;
 
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RavenDbTransactionalStateStorage{TState}"/> class.
+        /// </summary>
+        /// <param name="documentStore">The document store.</param>
+        /// <param name="databaseName">The database that holds the document.</param>
+        /// <param name="documentId">The ID of the document that holds the state.</param>
+        /// <param name="grainId">The grain that owns the state.</param>
+        /// <param name="useClusterWideTransactions">
+        /// Whether each store runs in a cluster-wide transaction; see
+        /// <see cref="Configuration.RavenDbTransactionalStateOptions.UseClusterWideTransactions"/>.
+        /// </param>
+        /// <param name="orleansJson">
+        /// The serializer for the states, the metadata and the participants: it needs Orleans' JSON converters.
+        /// </param>
+        /// <param name="logger">The logger.</param>
         public RavenDbTransactionalStateStorage(
             IDocumentStore documentStore,
             string databaseName,
@@ -48,6 +63,7 @@ namespace Orleans.Providers.RavenDb.Transactions
             _logger = logger;
         }
 
+        /// <inheritdoc />
         public async Task<TransactionalStorageLoadResponse<TState>> Load()
         {
             // The whole state is one document, so one read returns a consistent view of it.
@@ -73,6 +89,7 @@ namespace Orleans.Providers.RavenDb.Transactions
                 document.PendingStates.ConvertAll(ToPendingTransactionState));
         }
 
+        /// <inheritdoc />
         public async Task<string> Store(
             string? expectedETag,
             TransactionalStateMetaData metadata,

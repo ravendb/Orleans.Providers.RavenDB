@@ -114,7 +114,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
                 if (result.Successful)
                     return address;
 
-                // A failed put returns the current entry; no entry means it was removed since our last attempt.
+                // A failed put returns the current entry; no entry means it was removed since the last attempt.
                 if (result.Value is null)
                 {
                     index = 0;

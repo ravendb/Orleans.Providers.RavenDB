@@ -105,7 +105,7 @@ public class RavenDbTransactionalStateStorageTests
         };
     }
 
-    // Orleans can't send RavenDB's exceptions across grains, so they arrive as OrleansException with RavenDB's type and message.
+    // RavenDB errors arrive as OrleansException, with RavenDB's exception type and message in the inner exception.
     [Fact]
     public async Task RavenDbErrors_AreWrappedInOrleansException()
     {
@@ -138,7 +138,8 @@ public class RavenDbTransactionalStateStorageTests
     public class Fixture : RavenDbFixture
     {
         /// <summary>
-        /// Orleans' JSON serializer for transactions, which the storage uses for everything it stores except its own fields.
+        /// Orleans' JSON serializer with the factory's settings: the storage writes the states, the metadata and the
+        /// participants with it.
         /// </summary>
         public JsonSerializer OrleansJson { get; private set; } = null!;
 
@@ -151,7 +152,7 @@ public class RavenDbTransactionalStateStorageTests
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            // The same settings as the factory's.
+            // The same settings as RavenDbTransactionalStateStorageFactory uses.
             var settings = TransactionalStateFactory.GetJsonSerializerSettings(HostedCluster.ServiceProvider);
             settings.TypeNameHandling = TypeNameHandling.Auto;
             OrleansJson = JsonSerializer.Create(settings);
