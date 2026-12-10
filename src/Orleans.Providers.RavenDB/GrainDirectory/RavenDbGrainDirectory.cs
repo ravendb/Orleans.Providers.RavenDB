@@ -246,7 +246,11 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             catch (RavenException ex)
             {
                 _logger.LogError(ex, "RavenDB grain directory {Operation} failed for GrainId={GrainId}", directoryOperation, grainId);
-                throw new OrleansException($"RavenDB grain directory {directoryOperation} failed for grain {grainId}.", ex);
+                // The error can reach a remote caller, and Orleans serializes only exceptions of its allowed namespaces
+                // (Microsoft, System and Azure by default), so RavenDB's exception travels as its type and message.
+                throw new OrleansException(
+                    $"RavenDB grain directory {directoryOperation} failed for grain {grainId}.",
+                    new Exception($"{ex.GetType().FullName}: {ex.Message}"));
             }
         }
 

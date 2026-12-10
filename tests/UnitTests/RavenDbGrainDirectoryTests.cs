@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Orleans.Configuration;
@@ -5,6 +6,7 @@ using Orleans.GrainDirectory;
 using Orleans.Providers.RavenDb.Configuration;
 using Orleans.Providers.RavenDb.GrainDirectory;
 using Orleans.Runtime;
+using Orleans.Serialization;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations.CompareExchange;
 using Raven.Client.Exceptions.Database;
@@ -273,9 +275,15 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         var unregister = await Assert.ThrowsAsync<OrleansException>(() => directory.Unregister(address, cancellationToken));
         var lookup = await Assert.ThrowsAsync<OrleansException>(() => directory.Lookup(address.GrainId, cancellationToken));
 
-        Assert.IsType<DatabaseDoesNotExistException>(register.InnerException);
-        Assert.IsType<DatabaseDoesNotExistException>(unregister.InnerException);
-        Assert.IsType<DatabaseDoesNotExistException>(lookup.InnerException);
+        // A directory error can be sent back to a remote caller, so Orleans' serializer must be able to copy it.
+        using var services = new ServiceCollection().AddSerializer().BuildServiceProvider();
+        var serializer = services.GetRequiredService<Serializer>();
+        foreach (var error in new[] { register, unregister, lookup })
+        {
+            var copy = serializer.Deserialize<Exception>(serializer.SerializeToArray<Exception>(error));
+            Assert.IsType<OrleansException>(copy);
+            Assert.Contains(nameof(DatabaseDoesNotExistException), copy.InnerException?.Message);
+        }
     }
 
     [Fact]
