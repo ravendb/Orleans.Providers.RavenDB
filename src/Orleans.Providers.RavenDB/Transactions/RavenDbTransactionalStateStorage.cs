@@ -1,6 +1,9 @@
 using Microsoft.Extensions.Logging;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Orleans.Runtime;
 using Orleans.Storage;
+using Orleans.Transactions;
 using Orleans.Transactions.Abstractions;
 using Raven.Client;
 using Raven.Client.Documents;
@@ -23,6 +26,7 @@ namespace Orleans.Providers.RavenDb.Transactions
         private readonly string _documentId;
         private readonly GrainId _grainId;
         private readonly bool _useClusterWideTransactions;
+        private readonly JsonSerializer _orleansJson;
         private readonly ILogger _logger;
 
         public RavenDbTransactionalStateStorage(
@@ -30,12 +34,14 @@ namespace Orleans.Providers.RavenDb.Transactions
             string documentId,
             GrainId grainId,
             bool useClusterWideTransactions,
+            JsonSerializer orleansJson,
             ILogger logger)
         {
             _documentStore = documentStore;
             _documentId = documentId;
             _grainId = grainId;
             _useClusterWideTransactions = useClusterWideTransactions;
+            _orleansJson = orleansJson;
             _logger = logger;
         }
 
@@ -51,8 +57,8 @@ namespace Orleans.Providers.RavenDb.Transactions
                 session.Advanced.GetChangeVectorFor(document),
                 document.CommittedState,
                 document.CommittedSequenceId,
-                document.Metadata,
-                document.PendingStates);
+                document.Metadata?.ToObject<TransactionalStateMetaData>(_orleansJson) ?? new TransactionalStateMetaData(),
+                document.PendingStates.ConvertAll(ToPendingTransactionState));
         }
 
         public async Task<string> Store(
@@ -88,7 +94,7 @@ namespace Orleans.Providers.RavenDb.Transactions
                         TransactionalStateDocument<TState>.CollectionName;
                 }
 
-                ApplyChanges(document, metadata, statesToPrepare, commitUpTo, abortAfter);
+                ApplyChanges(document, metadata, statesToPrepare, commitUpTo, abortAfter, _orleansJson);
 
                 // The session skips saving an unchanged document, so storing the same values would keep the change
                 // vector (the ETag). Bump a metadata stamp on every store: Orleans expects a new ETag after each one.
@@ -117,7 +123,8 @@ namespace Orleans.Providers.RavenDb.Transactions
             TransactionalStateMetaData metadata,
             List<PendingTransactionState<TState>>? statesToPrepare,
             long? commitUpTo,
-            long? abortAfter)
+            long? abortAfter,
+            JsonSerializer orleansJson)
         {
             var pending = document.PendingStates;
 
@@ -137,14 +144,15 @@ namespace Orleans.Providers.RavenDb.Transactions
                         continue;
 
                     var index = FindIndex(pending, state.SequenceId, out var found);
+                    var entry = ToPendingState(state, orleansJson);
                     if (found)
-                        pending[index] = state;
+                        pending[index] = entry;
                     else
-                        pending.Insert(index, state);
+                        pending.Insert(index, entry);
                 }
             }
 
-            document.Metadata = metadata;
+            document.Metadata = JObject.FromObject(metadata, orleansJson);
 
             if (commitUpTo.HasValue && commitUpTo.Value > document.CommittedSequenceId)
             {
@@ -159,9 +167,29 @@ namespace Orleans.Providers.RavenDb.Transactions
             }
         }
 
+        private static TransactionalStateDocument<TState>.PendingState ToPendingState(
+            PendingTransactionState<TState> state,
+            JsonSerializer orleansJson) => new()
+            {
+                SequenceId = state.SequenceId,
+                TransactionId = state.TransactionId,
+                TimeStamp = state.TimeStamp,
+                TransactionManager = JObject.FromObject(state.TransactionManager, orleansJson),
+                State = state.State
+            };
+
+        private PendingTransactionState<TState> ToPendingTransactionState(TransactionalStateDocument<TState>.PendingState state) => new()
+        {
+            SequenceId = state.SequenceId,
+            TransactionId = state.TransactionId,
+            TimeStamp = state.TimeStamp,
+            TransactionManager = state.TransactionManager?.ToObject<ParticipantId>(_orleansJson) ?? default,
+            State = state.State
+        };
+
         // Pending states are kept in ascending sequence ID order. Returns the index of the given sequence ID, or the
         // index where it would be inserted.
-        private static int FindIndex(List<PendingTransactionState<TState>> pending, long sequenceId, out bool found)
+        private static int FindIndex(List<TransactionalStateDocument<TState>.PendingState> pending, long sequenceId, out bool found)
         {
             int low = 0, high = pending.Count - 1;
             while (low <= high)
