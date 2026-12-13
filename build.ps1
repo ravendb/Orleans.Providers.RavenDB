@@ -8,6 +8,7 @@ $ErrorActionPreference = "Stop"
 
 # Import helper scripts
 . '.\scripts\checkLastExitCode.ps1'
+. '.\scripts\exec.ps1'
 . '.\scripts\checkPrerequisites.ps1'
 . '.\scripts\clean.ps1'
 . '.\scripts\getScriptDirectory.ps1'
