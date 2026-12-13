@@ -46,7 +46,7 @@ UpdateSourceWithBuildInfo $PROJECT_DIR $version
 BuildProject $ORLEANS_SRC_DIR
 
 # Sign the built DLL (if needed)
-SignFile $PROJECT_DIR $ORLEANS_DLL_PATH $DryRunSign
+SignFile $ORLEANS_DLL_PATH $DryRunSign
 
 # Create NuGet package
 CreateNugetPackage $ORLEANS_SRC_DIR $RELEASE_DIR $version
