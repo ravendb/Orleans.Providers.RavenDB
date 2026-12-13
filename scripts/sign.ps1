@@ -6,38 +6,63 @@ function SignFile ($filePath, $dryRun) {
         return
     }
 
-    $signToolPaths = @(
-        "C:\Program Files (x86)\Windows Kits\8.1\bin\x64\signtool.exe",
-        "C:\Program Files (x86)\Windows Kits\8.0\bin\x86\signtool.exe",
-        "C:\Program Files\Microsoft SDKs\Windows\v7.1\Bin\signtool.exe",
-        "C:\Program Files (x86)\Microsoft SDKs\ClickOnce\SignTool\signtool.exe"
-    )
-
-    $signTool = $signToolPaths | Where-Object { Test-Path $_ } | Select-Object -First 1
-
-    if (!$signTool) {
-        throw "SignTool.exe not found."
+    $requiredEnvVars = @("AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "AZURE_TENANT_ID")
+    foreach ($var in $requiredEnvVars) {
+        if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($var))) {
+            throw "Missing required environment variable for Azure Auth: $var. Ensure this is set in TeamCity parameters."
+        }
     }
 
-    $installerCert = $env:CODESIGN_CERTPATH
-    if (!(Test-Path $installerCert)) {
-        throw "Could not find pfx file at $installerCert"
+    $signTool = $null
+
+    if (![string]::IsNullOrWhiteSpace($env:BUILD_TOOLS_PATH)) {
+        $customPattern = Join-Path $env:BUILD_TOOLS_PATH "Microsoft.Windows.SDK.BuildTools\bin\*\x64\signtool.exe"
+        Write-Host "Searching BUILD_TOOLS_PATH: $customPattern"
+
+        $signTool = Get-ChildItem -Path $customPattern -ErrorAction SilentlyContinue |
+                    Sort-Object @{Expression={[System.Diagnostics.FileVersionInfo]::GetVersionInfo($_.FullName).FileVersion}; Descending=$true} |
+                    Select-Object -First 1 -ExpandProperty FullName
     }
 
-    $certPasswordPath = $env:CODESIGN_PASSPATH
-    if (!(Test-Path $certPasswordPath)) {
-        throw "Could not find certificate password file at $certPasswordPath"
+    if ([string]::IsNullOrWhiteSpace($signTool)) {
+        $standardPattern = "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe"
+        Write-Host "Searching Standard Path: $standardPattern"
+
+        $signTool = Get-ChildItem -Path $standardPattern -ErrorAction SilentlyContinue |
+                    Sort-Object @{Expression={[System.Diagnostics.FileVersionInfo]::GetVersionInfo($_.FullName).FileVersion}; Descending=$true} |
+                    Select-Object -First 1 -ExpandProperty FullName
     }
 
-    $certPassword = Get-Content $certPasswordPath
-    if ($certPassword -eq $null) {
-        throw "Certificate password is required"
+    if ([string]::IsNullOrWhiteSpace($signTool)) {
+        $signTool = "C:\Program Files (x86)\Microsoft SDKs\ClickOnce\SignTool\signtool.exe"
+
+        if (!(Test-Path $signTool)) {
+            throw "SignTool.exe not found."
+        }
     }
 
-    Write-Host "Signing: $filePath"
-    & $signTool sign /f "$installerCert" /p "$certPassword" /fd SHA256 `
-        /d "RavenDB-Orleans" /du "https://ravendb.net" `
-        /tr "http://timestamp.digicert.com" /td SHA256 /v "$filePath"
+    $azureLibPath = $env:CODESIGN_AZURELIB_PATH
+    if ([string]::IsNullOrWhiteSpace($azureLibPath) -or !(Test-Path $azureLibPath)) {
+        throw "Could not find Azure Signing lib path at: $azureLibPath"
+    }
 
-    CheckLastExitCode
+    if ([string]::IsNullOrWhiteSpace($env:CODESIGN_METADATA_CONTENT)) {
+        throw "Missing environment variable: CODESIGN_METADATA_CONTENT (JSON content required)."
+    }
+
+    $tempMetadataPath = [System.IO.Path]::GetTempFileName()
+    try {
+        Set-Content -Path $tempMetadataPath -Value $env:CODESIGN_METADATA_CONTENT -Encoding UTF8
+        Write-Host "Created temporary metadata file at: $tempMetadataPath"
+
+        Write-Host "Signing: $filePath"
+        Write-Host "Command: $signTool sign /fd SHA256 /tr `"http://timestamp.digicert.com`" /td SHA256 /d `"RavenDB-Orleans`" /du `"https://ravendb.net`" /dlib `"$azureLibPath`" /dmdf `"$tempMetadataPath`" /v `"$filePath`""
+        exec { & $signTool sign /fd SHA256 /tr "http://timestamp.digicert.com" /td SHA256 /d "RavenDB-Orleans" /du "https://ravendb.net" /dlib "$azureLibPath" /dmdf "$tempMetadataPath" /v "$filePath" }
+    }
+    finally {
+        if (Test-Path $tempMetadataPath) {
+            Remove-Item -Path $tempMetadataPath -Force -ErrorAction SilentlyContinue
+            Write-Host "Cleaned up temporary metadata file."
+        }
+    }
 }
