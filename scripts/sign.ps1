@@ -20,6 +20,7 @@ function SignFile ($filePath, $dryRun) {
         Write-Host "Searching BUILD_TOOLS_PATH: $customPattern"
 
         $signTool = Get-ChildItem -Path $customPattern -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Exists } |
                     Sort-Object @{Expression={[System.Diagnostics.FileVersionInfo]::GetVersionInfo($_.FullName).FileVersion}; Descending=$true} |
                     Select-Object -First 1 -ExpandProperty FullName
     }
@@ -29,6 +30,7 @@ function SignFile ($filePath, $dryRun) {
         Write-Host "Searching Standard Path: $standardPattern"
 
         $signTool = Get-ChildItem -Path $standardPattern -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Exists } |
                     Sort-Object @{Expression={[System.Diagnostics.FileVersionInfo]::GetVersionInfo($_.FullName).FileVersion}; Descending=$true} |
                     Select-Object -First 1 -ExpandProperty FullName
     }
@@ -37,7 +39,7 @@ function SignFile ($filePath, $dryRun) {
         $signTool = "C:\Program Files (x86)\Microsoft SDKs\ClickOnce\SignTool\signtool.exe"
 
         if (!(Test-Path $signTool)) {
-            throw "SignTool.exe not found."
+            throw "Could not find SignTool.exe under the specified path $signTool"
         }
     }
 
@@ -51,13 +53,45 @@ function SignFile ($filePath, $dryRun) {
     }
 
     $tempMetadataPath = [System.IO.Path]::GetTempFileName()
-    try {
-        Set-Content -Path $tempMetadataPath -Value $env:CODESIGN_METADATA_CONTENT -Encoding UTF8
-        Write-Host "Created temporary metadata file at: $tempMetadataPath"
+    Set-Content -Path $tempMetadataPath -Value $env:CODESIGN_METADATA_CONTENT -Encoding UTF8
+    Write-Host "Created temporary metadata file at: $tempMetadataPath"
 
-        Write-Host "Signing: $filePath"
-        Write-Host "Command: $signTool sign /fd SHA256 /tr `"http://timestamp.digicert.com`" /td SHA256 /d `"RavenDB-Orleans`" /du `"https://ravendb.net`" /dlib `"$azureLibPath`" /dmdf `"$tempMetadataPath`" /v `"$filePath`""
-        exec { & $signTool sign /fd SHA256 /tr "http://timestamp.digicert.com" /td SHA256 /d "RavenDB-Orleans" /du "https://ravendb.net" /dlib "$azureLibPath" /dmdf "$tempMetadataPath" /v "$filePath" }
+    try {
+        Write-Host "Signing the following file: $filePath"
+        $timeservers = @(
+            "http://timestamp.digicert.com",
+            "http://timestamp.globalsign.com/tsa/r6advanced1",
+            "http://rfc3161timestamp.globalsign.com/advanced",
+            "http://timestamp.sectigo.com",
+            "http://timestamp.apple.com/ts01",
+            "http://tsa.mesign.com",
+            "http://time.certum.pl",
+            "https://freetsa.org",
+            "http://tsa.startssl.com/rfc3161",
+            "http://dse200.ncipher.com/TSS/HttpTspServer",
+            "http://zeitstempel.dfn.de",
+            "https://ca.signfiles.com/tsa/get.aspx",
+            "http://services.globaltrustfinder.com/adss/tsa",
+            "https://tsp.iaik.tugraz.at/tsp/TspRequest",
+            "http://timestamp.entrust.net/TSS/RFC3161sha2TS"
+        )
+
+        foreach ($time in $timeservers) {
+            try {
+                Write-Host "Command: $signTool sign /fd SHA256 /tr `"$time`" /td SHA256 /d `"RavenDB-Orleans`" /du `"https://ravendb.net`" /dlib `"$azureLibPath`" /dmdf `"$tempMetadataPath`" /v /debug `"$filePath`""
+                exec { & $signTool sign /fd SHA256 /tr "$time" /td SHA256 /d "RavenDB-Orleans" /du "https://ravendb.net" /dlib "$azureLibPath" /dmdf "$tempMetadataPath" /v /debug "$filePath" }
+
+                CheckLastExitCode
+                Write-Host "Successfully signed: $filePath"
+                return
+            }
+            catch {
+                Write-Warning "Failed to sign with $time. Error: $($_.Exception.Message)"
+                continue
+            }
+        }
+
+        throw "Error signing $filePath - All timestamp servers failed or SignTool encountered a critical error."
     }
     finally {
         if (Test-Path $tempMetadataPath) {
