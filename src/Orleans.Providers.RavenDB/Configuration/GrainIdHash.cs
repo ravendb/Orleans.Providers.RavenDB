@@ -36,10 +36,8 @@ namespace Orleans.Providers.RavenDb.Configuration
                 Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
                 SHA256.HashData(buffer[..length], hash);
 
-                Span<char> hex = stackalloc char[SHA256.HashSizeInBytes * 2];
-                Convert.TryToHexStringLower(hash, hex, out _);
-
-                return string.Concat(prefix.AsSpan(), hex);
+                // Convert.ToHexStringLower needs .NET 9, and the library also targets .NET 8.
+                return string.Concat(prefix, Convert.ToHexString(hash).ToLowerInvariant());
             }
             finally
             {
