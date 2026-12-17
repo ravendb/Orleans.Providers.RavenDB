@@ -26,7 +26,8 @@ $RELEASE_DIR = [io.path]::Combine($PROJECT_DIR, "artifacts")
 
 $ORLEANS_SRC_DIR = [io.path]::Combine($PROJECT_DIR, "src", "Orleans.Providers.RavenDB")
 $ORLEANS_OUT_DIR = [io.path]::Combine($ORLEANS_SRC_DIR, "bin", "Release")
-$ORLEANS_DLL_PATH = [io.path]::Combine($ORLEANS_OUT_DIR, "net10.0", "Orleans.Providers.RavenDB.dll")
+# One DLL per target framework; keep in sync with <TargetFrameworks> in the csproj
+$ORLEANS_DLL_PATHS = @("net8.0", "net10.0") | ForEach-Object { [io.path]::Combine($ORLEANS_OUT_DIR, $_, "Orleans.Providers.RavenDB.dll") }
 
 # Ensure artifacts directory exists
 New-Item -Path $RELEASE_DIR -Type Directory -Force
@@ -46,8 +47,10 @@ UpdateSourceWithBuildInfo $PROJECT_DIR $version
 # Build the project
 BuildProject $ORLEANS_SRC_DIR
 
-# Sign the built DLL (if needed)
-SignFile $ORLEANS_DLL_PATH $DryRunSign
+# Sign the built DLLs (if needed)
+foreach ($dllPath in $ORLEANS_DLL_PATHS) {
+    SignFile $dllPath $DryRunSign
+}
 
 # Create NuGet package
 CreateNugetPackage $ORLEANS_SRC_DIR $RELEASE_DIR $version
