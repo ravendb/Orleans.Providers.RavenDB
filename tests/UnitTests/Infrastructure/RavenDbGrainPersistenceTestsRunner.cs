@@ -1,6 +1,6 @@
 using TestExtensions.Runners;
 using UnitTests.Infrastructure;
-using Xunit.Abstractions;
+using Xunit;
 
 namespace UnitTests.Infrastructure;
 

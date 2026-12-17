@@ -7,6 +7,7 @@
     {
         /// <summary>
         /// The unique identifier of the Orleans cluster. This is used to scope membership data in RavenDB.
+        /// On a silo, when not set, the <c>ClusterId</c> of Orleans' <c>ClusterOptions</c> is used.
         /// </summary>
         public string? ClusterId { get; set; }
 
