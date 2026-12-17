@@ -141,12 +141,16 @@ public class ReminderGrainForTesting : Grain, IReminderGrainForTesting, IReminda
 
 }
 
-[Serializable]
+[GenerateSerializer]
 public class ReminderGrainState
 {
+    [Id(0)]
     public Dictionary<string, int> ReminderTriggerCounts { get; set; } = new();
+    [Id(1)]
     public Dictionary<string, int> ReminderMaxTriggers { get; set; } = new();
+    [Id(2)]
     public Dictionary<string, DateTime> ReminderTriggerTimes { get; set; } = new();
+    [Id(3)]
     public Dictionary<string, int> ExpiredRemindersCount { get; set; } = new();
 
 

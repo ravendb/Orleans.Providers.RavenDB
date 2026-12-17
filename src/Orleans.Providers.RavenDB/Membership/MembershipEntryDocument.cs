@@ -47,9 +47,9 @@
         public DateTime IAmAliveTime { get; set; }
 
         /// <summary>
-        /// The role name assigned to the silo.
+        /// The role name assigned to the silo. Optional: Orleans may leave it null.
         /// </summary>
-        public string RoleName { get; set; } = string.Empty;
+        public string? RoleName { get; set; } = string.Empty;
 
         /// <summary>
         /// A list of suspect times, representing silos that have been suspected of failure.
