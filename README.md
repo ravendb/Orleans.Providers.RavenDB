@@ -18,7 +18,7 @@ This provider enables **high-performance, distributed applications** that levera
 ✔ **Clustering Support** – Uses RavenDB for **Orleans cluster membership management**.  
 ✔ **Optimized Queries** – Efficient indexing and querying using **RavenDB’s built-in indexing**.  
 ✔ **Fully Asynchronous** – Non-blocking, highly scalable storage provider.  
-✔ **Orleans 10 & .NET 10** – Built for Orleans 10.4.2 on .NET 10.  
+✔ **Orleans 10 on .NET 8 & .NET 10** – Built for Orleans 10.4.2; the package targets .NET 8 and .NET 10.  
 
 ---
 
