@@ -120,24 +120,9 @@ namespace Orleans.Providers.RavenDb.Transactions
         /// </summary>
         public async Task Initialize(CancellationToken cancellationToken = default)
         {
-            if (_options.DocumentStore is not null)
-            {
-                _documentStore = _options.DocumentStore;
-            }
-            else
-            {
-                _documentStore = new DocumentStore
-                {
-                    Database = _options.DatabaseName,
-                    Urls = _options.Urls,
-                    Certificate = _options.Certificate,
-                    Conventions = _options.Conventions
-                }.Initialize();
-                _ownsDocumentStore = true;
-            }
-
-            // Like the validator, an empty DatabaseName means "not set".
-            _databaseName = string.IsNullOrEmpty(_options.DatabaseName) ? _documentStore.Database : _options.DatabaseName;
+            _ownsDocumentStore = _options.DocumentStore is null;
+            _documentStore = _options.DocumentStore ?? _options.CreateDocumentStore();
+            _databaseName = _options.GetDatabaseName()!;
 
             if (_options.EnsureDatabaseExists)
                 await RavenDbDatabaseInitializer.EnsureDatabaseExistsAsync(_documentStore, _databaseName, cancellationToken);

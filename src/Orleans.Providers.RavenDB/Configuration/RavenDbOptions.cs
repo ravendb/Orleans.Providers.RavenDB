@@ -44,5 +44,17 @@ namespace Orleans.Providers.RavenDb.Configuration
         /// Allows injecting a custom RavenDB document store. If set, the internal creation will be skipped.
         /// </summary>
         public IDocumentStore? DocumentStore { get; set; }
+
+        // An empty DatabaseName means "not set": use the default database of the given store.
+        internal string? GetDatabaseName() =>
+            string.IsNullOrEmpty(DatabaseName) ? DocumentStore?.Database : DatabaseName;
+
+        internal IDocumentStore CreateDocumentStore() => new DocumentStore
+        {
+            Database = DatabaseName,
+            Urls = Urls,
+            Certificate = Certificate,
+            Conventions = Conventions
+        }.Initialize();
     }
 }

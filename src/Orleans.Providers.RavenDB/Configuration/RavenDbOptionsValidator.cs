@@ -22,27 +22,18 @@ namespace Orleans.Providers.RavenDb.Configuration
         }
 
         /// <summary>
-        /// Requires a database: <see cref="RavenDbOptions.DatabaseName"/> or the default database of the
-        /// <see cref="RavenDbOptions.DocumentStore"/>. Without a document store, also requires at least one URL.
+        /// Without a <see cref="RavenDbOptions.DocumentStore"/>, requires at least one URL. Requires a database:
+        /// <see cref="RavenDbOptions.DatabaseName"/> or the default database of the document store.
         /// </summary>
         public void ValidateConfiguration()
         {
-            if (_options.DocumentStore is not null)
-            {
-                if (string.IsNullOrEmpty(_options.DatabaseName) && string.IsNullOrEmpty(_options.DocumentStore.Database))
-                    throw new OrleansConfigurationException(
-                        $"Invalid {typeof(TOptions).Name} for '{_name}': {nameof(RavenDbOptions.DatabaseName)} is required when the {nameof(RavenDbOptions.DocumentStore)} has no default database.");
-
-                return;
-            }
-
-            if (string.IsNullOrEmpty(_options.DatabaseName))
-                throw new OrleansConfigurationException(
-                    $"Invalid {typeof(TOptions).Name} for '{_name}': {nameof(RavenDbOptions.DatabaseName)} is required when no {nameof(RavenDbOptions.DocumentStore)} is set.");
-
-            if (_options.Urls is null || _options.Urls.Length == 0)
+            if (_options.DocumentStore is null && (_options.Urls is null || _options.Urls.Length == 0))
                 throw new OrleansConfigurationException(
                     $"Invalid {typeof(TOptions).Name} for '{_name}': {nameof(RavenDbOptions.Urls)} is required when no {nameof(RavenDbOptions.DocumentStore)} is set.");
+
+            if (string.IsNullOrEmpty(_options.GetDatabaseName()))
+                throw new OrleansConfigurationException(
+                    $"Invalid {typeof(TOptions).Name} for '{_name}': {nameof(RavenDbOptions.DatabaseName)} is required unless the {nameof(RavenDbOptions.DocumentStore)} has a default database.");
         }
     }
 }

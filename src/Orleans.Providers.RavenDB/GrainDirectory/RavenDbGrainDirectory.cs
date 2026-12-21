@@ -176,24 +176,10 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
         /// </summary>
         public async Task Initialize(CancellationToken cancellationToken = default)
         {
-            if (_options.DocumentStore is not null)
-            {
-                _documentStore = _options.DocumentStore;
-            }
-            else
-            {
-                _documentStore = new DocumentStore
-                {
-                    Database = _options.DatabaseName,
-                    Urls = _options.Urls,
-                    Certificate = _options.Certificate,
-                    Conventions = _options.Conventions
-                }.Initialize();
-                _ownsDocumentStore = true;
-            }
+            _ownsDocumentStore = _options.DocumentStore is null;
+            _documentStore = _options.DocumentStore ?? _options.CreateDocumentStore();
 
-            // Like the validator, an empty DatabaseName means "not set".
-            var databaseName = string.IsNullOrEmpty(_options.DatabaseName) ? _documentStore.Database : _options.DatabaseName;
+            var databaseName = _options.GetDatabaseName()!;
             _operations = _documentStore.Operations.ForDatabase(databaseName);
 
             if (_options.EnsureDatabaseExists)
