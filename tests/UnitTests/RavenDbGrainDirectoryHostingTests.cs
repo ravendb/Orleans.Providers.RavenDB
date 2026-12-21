@@ -85,7 +85,7 @@ public class RavenDbGrainDirectoryHostingTests
     public void Validator_AcceptsADocumentStoreWithADefaultDatabase()
     {
         using var documentStore = new DocumentStore { Database = "Directory" };
-        var validator = new RavenDbGrainDirectoryOptionsValidator(new RavenDbGrainDirectoryOptions { DocumentStore = documentStore }, "ravendb");
+        var validator = new RavenDbOptionsValidator<RavenDbGrainDirectoryOptions>(new RavenDbGrainDirectoryOptions { DocumentStore = documentStore }, "ravendb");
 
         validator.ValidateConfiguration();
     }
@@ -94,7 +94,7 @@ public class RavenDbGrainDirectoryHostingTests
     public void Validator_RequiresADatabaseWithADocumentStore()
     {
         using var documentStore = new DocumentStore();
-        var validator = new RavenDbGrainDirectoryOptionsValidator(new RavenDbGrainDirectoryOptions { DocumentStore = documentStore }, "ravendb");
+        var validator = new RavenDbOptionsValidator<RavenDbGrainDirectoryOptions>(new RavenDbGrainDirectoryOptions { DocumentStore = documentStore }, "ravendb");
 
         var exception = Assert.Throws<OrleansConfigurationException>(validator.ValidateConfiguration);
         Assert.Contains(nameof(RavenDbOptions.DatabaseName), exception.Message);
@@ -103,7 +103,7 @@ public class RavenDbGrainDirectoryHostingTests
     [Fact]
     public void Validator_RequiresDatabaseNameWithoutADocumentStore()
     {
-        var validator = new RavenDbGrainDirectoryOptionsValidator(new RavenDbGrainDirectoryOptions { Urls = ["http://127.0.0.1:1"] }, "ravendb");
+        var validator = new RavenDbOptionsValidator<RavenDbGrainDirectoryOptions>(new RavenDbGrainDirectoryOptions { Urls = ["http://127.0.0.1:1"] }, "ravendb");
 
         var exception = Assert.Throws<OrleansConfigurationException>(validator.ValidateConfiguration);
         Assert.Contains(nameof(RavenDbOptions.DatabaseName), exception.Message);
@@ -112,7 +112,7 @@ public class RavenDbGrainDirectoryHostingTests
     [Fact]
     public void Validator_RequiresUrlsWithoutADocumentStore()
     {
-        var validator = new RavenDbGrainDirectoryOptionsValidator(new RavenDbGrainDirectoryOptions { DatabaseName = "Directory" }, "ravendb");
+        var validator = new RavenDbOptionsValidator<RavenDbGrainDirectoryOptions>(new RavenDbGrainDirectoryOptions { DatabaseName = "Directory" }, "ravendb");
 
         var exception = Assert.Throws<OrleansConfigurationException>(validator.ValidateConfiguration);
         Assert.Contains(nameof(RavenDbOptions.Urls), exception.Message);

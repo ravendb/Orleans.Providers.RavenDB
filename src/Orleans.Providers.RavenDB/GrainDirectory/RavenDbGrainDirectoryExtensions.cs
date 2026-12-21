@@ -38,7 +38,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             return builder.ConfigureServices(services =>
             {
                 services.AddOptions<RavenDbGrainDirectoryOptions>(name).Configure(configureOptions);
-                services.AddTransient<IConfigurationValidator>(sp => new RavenDbGrainDirectoryOptionsValidator(
+                services.AddTransient<IConfigurationValidator>(sp => new RavenDbOptionsValidator<RavenDbGrainDirectoryOptions>(
                     sp.GetRequiredService<IOptionsMonitor<RavenDbGrainDirectoryOptions>>().Get(name),
                     name));
                 services.ConfigureNamedOptionForLogging<RavenDbGrainDirectoryOptions>(name);

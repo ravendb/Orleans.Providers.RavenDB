@@ -45,7 +45,7 @@ namespace Orleans.Providers.RavenDb.Transactions
             return builder.ConfigureServices(services =>
             {
                 services.AddOptions<RavenDbTransactionalStateOptions>(name).Configure(configureOptions);
-                services.AddTransient<IConfigurationValidator>(sp => new RavenDbTransactionalStateOptionsValidator(
+                services.AddTransient<IConfigurationValidator>(sp => new RavenDbOptionsValidator<RavenDbTransactionalStateOptions>(
                     sp.GetRequiredService<IOptionsMonitor<RavenDbTransactionalStateOptions>>().Get(name),
                     name));
                 services.ConfigureNamedOptionForLogging<RavenDbTransactionalStateOptions>(name);

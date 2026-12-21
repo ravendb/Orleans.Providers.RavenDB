@@ -135,7 +135,7 @@ public class RavenDbTransactionalStateHostingTests
     public void Validator_AcceptsADocumentStoreWithADefaultDatabase()
     {
         using var documentStore = new DocumentStore { Database = "Transactions" };
-        var validator = new RavenDbTransactionalStateOptionsValidator(new RavenDbTransactionalStateOptions { DocumentStore = documentStore }, "ravendb");
+        var validator = new RavenDbOptionsValidator<RavenDbTransactionalStateOptions>(new RavenDbTransactionalStateOptions { DocumentStore = documentStore }, "ravendb");
 
         validator.ValidateConfiguration();
     }
@@ -144,7 +144,7 @@ public class RavenDbTransactionalStateHostingTests
     public void Validator_RequiresADatabaseWithADocumentStore()
     {
         using var documentStore = new DocumentStore();
-        var validator = new RavenDbTransactionalStateOptionsValidator(new RavenDbTransactionalStateOptions { DocumentStore = documentStore }, "ravendb");
+        var validator = new RavenDbOptionsValidator<RavenDbTransactionalStateOptions>(new RavenDbTransactionalStateOptions { DocumentStore = documentStore }, "ravendb");
 
         var exception = Assert.Throws<OrleansConfigurationException>(validator.ValidateConfiguration);
         Assert.Contains(nameof(RavenDbOptions.DatabaseName), exception.Message);
@@ -153,7 +153,7 @@ public class RavenDbTransactionalStateHostingTests
     [Fact]
     public void Validator_RequiresDatabaseNameWithoutADocumentStore()
     {
-        var validator = new RavenDbTransactionalStateOptionsValidator(new RavenDbTransactionalStateOptions { Urls = ["http://127.0.0.1:1"] }, "ravendb");
+        var validator = new RavenDbOptionsValidator<RavenDbTransactionalStateOptions>(new RavenDbTransactionalStateOptions { Urls = ["http://127.0.0.1:1"] }, "ravendb");
 
         var exception = Assert.Throws<OrleansConfigurationException>(validator.ValidateConfiguration);
         Assert.Contains(nameof(RavenDbOptions.DatabaseName), exception.Message);
@@ -162,7 +162,7 @@ public class RavenDbTransactionalStateHostingTests
     [Fact]
     public void Validator_RequiresUrlsWithoutADocumentStore()
     {
-        var validator = new RavenDbTransactionalStateOptionsValidator(new RavenDbTransactionalStateOptions { DatabaseName = "Transactions" }, "ravendb");
+        var validator = new RavenDbOptionsValidator<RavenDbTransactionalStateOptions>(new RavenDbTransactionalStateOptions { DatabaseName = "Transactions" }, "ravendb");
 
         var exception = Assert.Throws<OrleansConfigurationException>(validator.ValidateConfiguration);
         Assert.Contains(nameof(RavenDbOptions.Urls), exception.Message);
