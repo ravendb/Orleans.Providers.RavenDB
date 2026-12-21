@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Orleans.Providers.RavenDb.Configuration;
 using Orleans.Runtime;
 using Orleans.Storage;
 using Orleans.Transactions;
@@ -20,8 +21,6 @@ namespace Orleans.Providers.RavenDb.Transactions
     public class RavenDbTransactionalStateStorage<TState> : ITransactionalStateStorage<TState>
         where TState : class, new()
     {
-        private const string WriteStampMetadataKey = "Orleans-Write-Stamp";
-
         private readonly IDocumentStore _documentStore;
         private readonly string _databaseName;
         private readonly string _documentId;
@@ -131,11 +130,7 @@ namespace Orleans.Providers.RavenDb.Transactions
 
                 ApplyChanges(document, metadata, statesToPrepare, commitUpTo, abortAfter, _orleansJson);
 
-                // The session skips saving an unchanged document, so storing the same values would keep the change
-                // vector (the ETag). Bump a metadata stamp on every store: Orleans expects a new ETag after each one.
-                var documentMetadata = session.Advanced.GetMetadataFor(document);
-                var stamp = documentMetadata.ContainsKey(WriteStampMetadataKey) ? documentMetadata.GetLong(WriteStampMetadataKey) : 0;
-                documentMetadata[WriteStampMetadataKey] = stamp + 1;
+                WriteStamp.Bump(session.Advanced.GetMetadataFor(document));
 
                 await session.SaveChangesAsync();
                 return session.Advanced.GetChangeVectorFor(document);
