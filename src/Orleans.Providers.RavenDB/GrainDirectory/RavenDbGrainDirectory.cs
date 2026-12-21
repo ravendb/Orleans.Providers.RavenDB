@@ -22,8 +22,8 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
     /// </remarks>
     public class RavenDbGrainDirectory : IGrainDirectory, ILifecycleParticipant<ISiloLifecycle>, IDisposable
     {
-        // A conditional put fails only when another silo changed the same entry in between, so a few attempts are plenty.
-        private const int MaxRegisterAttempts = 5;
+        // A compare-exchange put with index 0 creates the entry only if the key does not exist.
+        private const long CreateOnlyIndex = 0;
 
         private readonly RavenDbGrainDirectoryOptions _options;
         private readonly ILogger<RavenDbGrainDirectory> _logger;
@@ -86,11 +86,9 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             var entry = GrainDirectoryEntry.From(address);
             var previousActivationId = previousAddress?.ActivationId.ToParsableString();
 
-            // Index 0 means "create only if the key does not exist"; any other index means "replace only that version".
-            long index = 0;
+            var index = CreateOnlyIndex;
 
-            // To replace the previous activation, start from the index of its entry, so the common case is a single write.
-            // The read only picks the first index: every decision below comes from the result of a put.
+            // Compare-exchange checks the index, not the value: to replace the previous activation, put with the index of its entry.
             if (previousActivationId is not null)
             {
                 var current = await SendAsync(
@@ -103,31 +101,21 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
                     index = current.Index;
             }
 
-            for (var attempt = 0; attempt < MaxRegisterAttempts; attempt++)
-            {
-                var result = await SendAsync(
-                    new PutCompareExchangeValueOperation<GrainDirectoryEntry>(key, entry, index),
+            var result = await SendAsync(
+                new PutCompareExchangeValueOperation<GrainDirectoryEntry>(key, entry, index),
+                nameof(Register),
+                address.GrainId,
+                cancellationToken);
+
+            // A failed put returns the current entry; none means the previous entry was removed after the read, so create ours.
+            if (result.Successful == false && result.Value is null)
+                result = await SendAsync(
+                    new PutCompareExchangeValueOperation<GrainDirectoryEntry>(key, entry, CreateOnlyIndex),
                     nameof(Register),
                     address.GrainId,
                     cancellationToken);
 
-                if (result.Successful)
-                    return address;
-
-                // A failed put returns the current entry; no entry means it was removed since the last attempt.
-                if (result.Value is null)
-                {
-                    index = 0;
-                    continue;
-                }
-
-                if (previousActivationId is null || result.Value.ActivationId != previousActivationId)
-                    return result.Value.ToGrainAddress(address.GrainId);
-
-                index = result.Index;
-            }
-
-            throw new OrleansException($"Failed to register {address.GrainId} after {MaxRegisterAttempts} attempts: the entry kept changing.");
+            return result.Successful ? address : result.Value?.ToGrainAddress(address.GrainId);
         }
 
         /// <inheritdoc />
