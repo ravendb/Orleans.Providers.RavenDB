@@ -140,7 +140,7 @@ namespace Orleans.Providers.RavenDb.Transactions
                 _logger.LogWarning(ex, "Concurrency conflict storing the transactional state of grain {GrainId}", _grainId);
                 throw new InconsistentStateException(
                     $"Transactional state of grain {_grainId} was changed since it was loaded: {ex.Message}",
-                    ToPlainException(ex));
+                    PlainException.From(ex));
             }
             catch (RavenException ex)
             {
@@ -153,13 +153,8 @@ namespace Orleans.Providers.RavenDb.Transactions
         {
             _logger.LogError(exception, "RavenDB transactional state {Operation} failed for grain {GrainId}", operation, _grainId);
             return new OrleansException(
-                $"RavenDB transactional state {operation} failed for grain {_grainId}.", ToPlainException(exception));
+                $"RavenDB transactional state {operation} failed for grain {_grainId}.", PlainException.From(exception));
         }
-
-        // The error reaches the caller through a grain call, and Orleans serializes only exceptions of its allowed
-        // namespaces (Microsoft, System and Azure by default), so RavenDB's exception travels as its type and message.
-        private static Exception ToPlainException(RavenException exception) =>
-            new($"{exception.GetType().FullName}: {exception.Message}");
 
         // Applies one store to the document, in Orleans' order: drop aborted versions, add or replace prepared versions,
         // then move the commit point and drop the versions it covers.
