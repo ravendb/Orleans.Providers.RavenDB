@@ -19,11 +19,6 @@ namespace Orleans.Providers.RavenDb.Transactions
         public const string CollectionName = "TransactionalStates";
 
         /// <summary>
-        /// The ID of a document that never exists. Deleting it is a cluster-wide write that changes nothing.
-        /// </summary>
-        public const string ReadFenceId = CollectionName + "/ReadFence";
-
-        /// <summary>
         /// The grain that owns the state. The document ID holds only a hash of it, so this is for people reading the
         /// database.
         /// </summary>

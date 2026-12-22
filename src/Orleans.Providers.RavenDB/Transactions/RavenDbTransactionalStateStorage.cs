@@ -21,6 +21,8 @@ namespace Orleans.Providers.RavenDb.Transactions
     public class RavenDbTransactionalStateStorage<TState> : ITransactionalStateStorage<TState>
         where TState : class, new()
     {
+        private const string MissingDocumentId = TransactionalStateDocument.CollectionName + "/never-exists";
+
         private readonly IDocumentStore _documentStore;
         private readonly string _databaseName;
         private readonly string _documentId;
@@ -37,7 +39,7 @@ namespace Orleans.Providers.RavenDb.Transactions
         /// <param name="documentId">The ID of the document that holds the state.</param>
         /// <param name="grainId">The grain that owns the state.</param>
         /// <param name="useClusterWideTransactions">
-        /// Whether each store runs in a cluster-wide transaction; see
+        /// Whether stores and loads use cluster-wide transactions; see
         /// <see cref="Configuration.RavenDbTransactionalStateOptions.UseClusterWideTransactions"/>.
         /// </param>
         /// <param name="orleansJson">
@@ -72,11 +74,7 @@ namespace Orleans.Providers.RavenDb.Transactions
         public async Task<TransactionalStorageLoadResponse<TState>> Load()
         {
             // The whole state is one document, so one read returns a consistent view of it.
-            using var session = _documentStore.OpenAsyncSession(new SessionOptions
-            {
-                Database = _databaseName,
-                TransactionMode = _useClusterWideTransactions ? TransactionMode.ClusterWide : TransactionMode.SingleNode
-            });
+            using var session = OpenSession();
             TransactionalStateDocument? document;
             try
             {
@@ -113,11 +111,7 @@ namespace Orleans.Providers.RavenDb.Transactions
 
             try
             {
-                // Cluster-wide: the document's atomic guard makes the save fail if any node changed the document after
-                // the load below. Single-node: Writes mode makes this node reject the save in that case.
-                using var session = _documentStore.OpenAsyncSession(_useClusterWideTransactions
-                    ? new SessionOptions { Database = _databaseName, TransactionMode = TransactionMode.ClusterWide }
-                    : new SessionOptions { Database = _databaseName, OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes });
+                using var session = OpenSession();
 
                 // A cluster-wide session doesn't accept a change vector on store, so compare it here. A null ETag means
                 // the caller saw no document, so any existing document is a conflict, with or without an atomic guard.
@@ -155,13 +149,19 @@ namespace Orleans.Providers.RavenDb.Transactions
             }
         }
 
-        // A read is answered by one node, which can lag behind the cluster and miss a store that was already committed.
-        // Orleans would then treat that committed transaction as aborted. Only a cluster-wide write goes through the whole
-        // cluster, so send one that changes nothing: delete a document that never exists. It is ordered after every store
-        // committed before it, and the session's next read waits until its node has applied it.
+        // Cluster-wide: the document's atomic guard makes a save fail if any node changed the document after the session
+        // loaded it. Single-node: Writes mode makes this node reject the save in that case.
+        private IAsyncDocumentSession OpenSession() =>
+            _documentStore.OpenAsyncSession(_useClusterWideTransactions
+                ? new SessionOptions { Database = _databaseName, TransactionMode = TransactionMode.ClusterWide }
+                : new SessionOptions { Database = _databaseName, OptimisticConcurrencyMode = OptimisticConcurrencyMode.Writes });
+
+        // One node answers a read, and it can lag behind the cluster and miss a committed store. Deleting a document that
+        // never exists changes nothing, but it is a cluster-wide write: the session's next read waits until its node has
+        // applied it, and with it every store committed before it.
         private static async Task EnsureNextReadIsCurrentAsync(IAsyncDocumentSession session)
         {
-            session.Delete(TransactionalStateDocument.ReadFenceId);
+            session.Delete(MissingDocumentId);
             await session.SaveChangesAsync();
         }
 
