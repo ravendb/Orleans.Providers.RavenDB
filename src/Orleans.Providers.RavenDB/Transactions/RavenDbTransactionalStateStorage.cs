@@ -174,16 +174,10 @@ namespace Orleans.Providers.RavenDb.Transactions
                     pending.RemoveAt(pending.Count - 1);
             }
 
-            // Versions below the commit point (the new one or the stored one, whichever is higher) are never pending
-            // again, so they aren't stored.
-            var obsoleteBefore = Math.Max(commitUpTo ?? 0, document.CommittedSequenceId);
             if (statesToPrepare != null)
             {
                 foreach (var state in statesToPrepare)
                 {
-                    if (state.SequenceId < obsoleteBefore)
-                        continue;
-
                     var index = FindIndex(pending, state.SequenceId, out var found);
                     var entry = ToPendingState(state, orleansJson);
                     if (found)
