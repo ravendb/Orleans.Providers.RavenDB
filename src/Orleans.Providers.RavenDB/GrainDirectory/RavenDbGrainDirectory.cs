@@ -87,35 +87,24 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             var previousActivationId = previousAddress?.ActivationId.ToParsableString();
 
             var index = CreateOnlyIndex;
-
-            // Compare-exchange checks the index, not the value: to replace the previous activation, put with the index of its entry.
-            if (previousActivationId is not null)
+            while (true)
             {
-                var current = await SendAsync(
-                    new GetCompareExchangeValueOperation<GrainDirectoryEntry>(key),
+                var result = await SendAsync(
+                    new PutCompareExchangeValueOperation<GrainDirectoryEntry>(key, entry, index),
                     nameof(Register),
                     address.GrainId,
                     cancellationToken);
 
-                if (current?.Value.ActivationId == previousActivationId)
-                    index = current.Index;
+                if (result.Successful)
+                    return address;
+
+                if (result.Value is not null && result.Value.ActivationId != previousActivationId)
+                    return result.Value.ToGrainAddress(address.GrainId);
+
+                // The entry is the previous activation, or was just removed. A failed put returns the index to continue with
+                // (0 when there is no entry), so no read is needed: a read could be stale on a multi-node database.
+                index = result.Index;
             }
-
-            var result = await SendAsync(
-                new PutCompareExchangeValueOperation<GrainDirectoryEntry>(key, entry, index),
-                nameof(Register),
-                address.GrainId,
-                cancellationToken);
-
-            // A failed put returns the current entry; none means the previous entry was removed after the read, so create ours.
-            if (result.Successful == false && result.Value is null)
-                result = await SendAsync(
-                    new PutCompareExchangeValueOperation<GrainDirectoryEntry>(key, entry, CreateOnlyIndex),
-                    nameof(Register),
-                    address.GrainId,
-                    cancellationToken);
-
-            return result.Successful ? address : result.Value.ToGrainAddress(address.GrainId);
         }
 
         /// <inheritdoc />

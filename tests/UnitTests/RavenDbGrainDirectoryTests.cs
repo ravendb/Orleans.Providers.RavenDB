@@ -174,35 +174,71 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
     }
 
     [Fact]
-    public async Task ReplacingThePreviousActivation_WritesOnce()
+    public async Task PreviousEntryChangedDuringRegister_IsReplaced()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var compareExchangePuts = 0;
-        using var countingStore = new DocumentStore
+        var grainId = NewGrainId("changed");
+        var previous = NewAddress(grainId);
+        var address = NewAddress(grainId);
+        Assert.Equal(previous, await GrainDirectory.Register(previous, null, cancellationToken));
+        // Registering the same activation again gives its entry a new index, so an index taken before that is stale.
+        using var store = CreateStoreWithHook(() =>
+        {
+            GrainDirectory.Unregister(previous, cancellationToken).GetAwaiter().GetResult();
+            GrainDirectory.Register(previous, null, cancellationToken).GetAwaiter().GetResult();
+        });
+        using var directory = await CreateGrainDirectoryAsync(store, cancellationToken);
+
+        Assert.Equal(address, await directory.Register(address, previous, cancellationToken));
+
+        Assert.Equal(address, await GrainDirectory.Lookup(grainId, cancellationToken));
+    }
+
+    [Fact]
+    public async Task PreviousEntryRemovedDuringRegister_RegistersTheNewActivation()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var grainId = NewGrainId("removed");
+        var previous = NewAddress(grainId);
+        var address = NewAddress(grainId);
+        Assert.Equal(previous, await GrainDirectory.Register(previous, null, cancellationToken));
+        using var store = CreateStoreWithHook(
+            () => GrainDirectory.Unregister(previous, cancellationToken).GetAwaiter().GetResult());
+        using var directory = await CreateGrainDirectoryAsync(store, cancellationToken);
+
+        Assert.Equal(address, await directory.Register(address, previous, cancellationToken));
+
+        Assert.Equal(address, await GrainDirectory.Lookup(grainId, cancellationToken));
+    }
+
+    // Runs the action once, right after the store's first compare-exchange request.
+    private IDocumentStore CreateStoreWithHook(Action afterFirstRequest)
+    {
+        var store = new DocumentStore
         {
             Urls = fixture.DocumentStore.Urls,
             Database = fixture.DocumentStore.Database
         };
-        countingStore.OnBeforeRequest += (_, args) =>
+        var called = false;
+        store.OnSucceedRequest += (_, args) =>
         {
-            if (args.Request.Method == HttpMethod.Put && args.Url.Contains("/cmpxchg", StringComparison.Ordinal))
-                Interlocked.Increment(ref compareExchangePuts);
+            if (called || args.Url.Contains("/cmpxchg", StringComparison.Ordinal) == false)
+                return;
+
+            called = true;
+            afterFirstRequest();
         };
-        countingStore.Initialize();
-        using var countingDirectory = new RavenDbGrainDirectory(
-            new RavenDbGrainDirectoryOptions { DocumentStore = countingStore, EnsureDatabaseExists = false },
+        return store.Initialize();
+    }
+
+    private async Task<RavenDbGrainDirectory> CreateGrainDirectoryAsync(IDocumentStore store, CancellationToken cancellationToken)
+    {
+        var directory = new RavenDbGrainDirectory(
+            new RavenDbGrainDirectoryOptions { DocumentStore = store, EnsureDatabaseExists = false },
             Options.Create(new ClusterOptions { ClusterId = _clusterId, ServiceId = "test-service" }),
             loggerFactory.CreateLogger<RavenDbGrainDirectory>());
-        await countingDirectory.Initialize(cancellationToken);
-        var grainId = NewGrainId("replace");
-        var previous = NewAddress(grainId);
-        var address = NewAddress(grainId);
-        Assert.Equal(previous, await GrainDirectory.Register(previous, null, cancellationToken));
-
-        Assert.Equal(address, await countingDirectory.Register(address, previous, cancellationToken));
-
-        Assert.Equal(1, compareExchangePuts);
-        Assert.Equal(address, await GrainDirectory.Lookup(grainId, cancellationToken));
+        await directory.Initialize(cancellationToken);
+        return directory;
     }
 
     [Fact]
