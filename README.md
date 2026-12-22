@@ -163,7 +163,11 @@ key holds the document ID, and compare-exchange keys are limited to 512 bytes.
 **Cluster-wide transactions are the default** (unlike grain storage, where they are opt-in). On a database with more
 than one node, two nodes can each accept a conflicting write; when they replicate, one of the writes is lost, even
 after Orleans reported its transaction as committed. A cluster-wide transaction is accepted by the RavenDB cluster's
-consensus, so only one of the writes succeeds. It costs an extra consensus step per store.
+consensus, so only one of the writes succeeds. A grain that loads its state also waits until its node has every store
+committed so far, so it does not start from an old copy. This costs an extra consensus step per store and per load.
+
+Both need a majority of the cluster's nodes. If a node loses its connection to the others, the first request sent through
+it can hang until it is back; later requests time out after about 15 seconds and move to another node.
 
 Set `UseClusterWideTransactions = false` only when the database is on a single node (replication factor 1) and will
 stay there: single-node transactions are faster and safe there. Switching an existing database between the two modes
