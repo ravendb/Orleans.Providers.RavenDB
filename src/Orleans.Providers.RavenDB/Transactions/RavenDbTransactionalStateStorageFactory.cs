@@ -31,7 +31,6 @@ namespace Orleans.Providers.RavenDb.Transactions
         private IDocumentStore? _documentStore;
         private string? _databaseName;
         private bool _ownsDocumentStore;
-        private bool _disposed;
 
         /// <summary>
         /// Creates the factory of the named transactional state storage from its registered options.
@@ -90,7 +89,6 @@ namespace Orleans.Providers.RavenDb.Transactions
         {
             ArgumentNullException.ThrowIfNull(stateName);
             ArgumentNullException.ThrowIfNull(context);
-            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_documentStore is null || _databaseName is null)
                 throw new InvalidOperationException($"{nameof(RavenDbTransactionalStateStorageFactory)} '{_name}' is not initialized.");
 
@@ -139,9 +137,6 @@ namespace Orleans.Providers.RavenDb.Transactions
         {
             if (_ownsDocumentStore)
                 _documentStore?.Dispose();
-
-            _documentStore = null;
-            _disposed = true;
         }
     }
 }

@@ -31,7 +31,6 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
         private IDocumentStore? _documentStore;
         private bool _ownsDocumentStore;
         private OperationExecutor? _operations;
-        private bool _disposed;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="RavenDbGrainDirectory"/> class.
@@ -53,14 +52,8 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             _keyPrefix = $"{clusterOptions.Value.ClusterId}/directory/";
         }
 
-        private OperationExecutor Operations
-        {
-            get
-            {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-                return _operations ?? throw new InvalidOperationException($"{nameof(RavenDbGrainDirectory)} is not initialized.");
-            }
-        }
+        private OperationExecutor Operations =>
+            _operations ?? throw new InvalidOperationException($"{nameof(RavenDbGrainDirectory)} is not initialized.");
 
         /// <inheritdoc />
         public Task<GrainAddress?> Register(GrainAddress address) => Register(address, null, CancellationToken.None);
@@ -189,10 +182,6 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
         {
             if (_ownsDocumentStore)
                 _documentStore?.Dispose();
-
-            _documentStore = null;
-            _operations = null;
-            _disposed = true;
         }
 
         // Logs a RavenDB failure and rethrows it as an OrleansException, like the other providers in this package.

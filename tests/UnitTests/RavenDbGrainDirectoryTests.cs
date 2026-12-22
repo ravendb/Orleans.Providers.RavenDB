@@ -321,14 +321,4 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
             Assert.Contains(nameof(DatabaseDoesNotExistException), copy.InnerException?.Message);
         }
     }
-
-    [Fact]
-    public async Task CallsAfterDispose_ThrowObjectDisposedException()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var directory = CreateGrainDirectory(_clusterId);
-        directory.Dispose();
-
-        await Assert.ThrowsAsync<ObjectDisposedException>(() => directory.Lookup(NewGrainId("disposed"), cancellationToken));
-    }
 }
