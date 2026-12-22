@@ -32,7 +32,7 @@ namespace Orleans.Providers.RavenDb.Transactions
         /// <summary>
         /// The last committed state, as Orleans' JSON; null while nothing has been committed.
         /// </summary>
-        public JObject? CommittedState { get; set; }
+        public JToken? CommittedState { get; set; }
 
         /// <summary>
         /// The prepared states that are not committed yet, in ascending sequence ID order.
@@ -72,7 +72,7 @@ namespace Orleans.Providers.RavenDb.Transactions
             /// <summary>
             /// The prepared state, as Orleans' JSON.
             /// </summary>
-            public JObject State { get; set; } = null!;
+            public JToken State { get; set; } = null!;
         }
     }
 }

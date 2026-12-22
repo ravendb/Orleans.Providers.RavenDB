@@ -105,6 +105,26 @@ public class RavenDbTransactionalStateStorageTests
         };
     }
 
+    // A list is written as a JSON array, not as a JSON object.
+    [Fact]
+    public async Task ListState_RoundTrips()
+    {
+        var (storage, _) = CreateStorageWithId<List<TestState>>(_fixture, _useClusterWideTransactions);
+        List<TestState> committed = [new() { State = 1 }];
+        List<TestState> pending = [new() { State = 1 }, new() { State = 2 }];
+
+        await storage.Store(null, new TransactionalStateMetaData(), [Pending(1, committed), Pending(2, pending)], commitUpTo: 1, abortAfter: null);
+        var loaded = await storage.Load();
+
+        Assert.Equal(committed, loaded.CommittedState);
+        Assert.Equal(pending, loaded.PendingStates.Single().State);
+
+        static PendingTransactionState<List<TestState>> Pending(long sequenceId, List<TestState> state) => new()
+        {
+            SequenceId = sequenceId, TransactionId = $"t{sequenceId}", TimeStamp = DateTime.UtcNow, State = state
+        };
+    }
+
     // A store whose commit point is below the committed one must not bring back versions that were already committed.
     [Fact]
     public async Task StoreWithAnOlderCommitPoint_KeepsNoPendingStatesBelowTheCommittedOne()

@@ -216,7 +216,7 @@ namespace Orleans.Providers.RavenDb.Transactions
                 TransactionId = state.TransactionId,
                 TimeStamp = state.TimeStamp,
                 TransactionManager = JObject.FromObject(state.TransactionManager, orleansJson),
-                State = JObject.FromObject(state.State, orleansJson)
+                State = JToken.FromObject(state.State, orleansJson)
             };
 
         private PendingTransactionState<TState> ToPendingTransactionState(TransactionalStateDocument.PendingState state) => new()
