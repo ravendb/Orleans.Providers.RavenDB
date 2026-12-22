@@ -90,7 +90,7 @@ namespace Orleans.Providers.RavenDb.Transactions
                 session.Advanced.GetChangeVectorFor(document),
                 document.CommittedState?.ToObject<TState>(_orleansJson) ?? new TState(),
                 document.CommittedSequenceId,
-                document.Metadata?.ToObject<TransactionalStateMetaData>(_orleansJson) ?? new TransactionalStateMetaData(),
+                document.Metadata.ToObject<TransactionalStateMetaData>(_orleansJson)!,
                 document.PendingStates.ConvertAll(ToPendingTransactionState));
         }
 
@@ -224,8 +224,8 @@ namespace Orleans.Providers.RavenDb.Transactions
             SequenceId = state.SequenceId,
             TransactionId = state.TransactionId,
             TimeStamp = state.TimeStamp,
-            TransactionManager = state.TransactionManager?.ToObject<ParticipantId>(_orleansJson) ?? default,
-            State = state.State?.ToObject<TState>(_orleansJson) ?? new TState()
+            TransactionManager = state.TransactionManager.ToObject<ParticipantId>(_orleansJson),
+            State = state.State.ToObject<TState>(_orleansJson)!
         };
 
         // Pending states are kept in ascending sequence ID order. Returns the index of the given sequence ID, or the

@@ -97,7 +97,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
                     address.GrainId,
                     cancellationToken);
 
-                if (current?.Value?.ActivationId == previousActivationId)
+                if (current?.Value.ActivationId == previousActivationId)
                     index = current.Index;
             }
 
@@ -115,7 +115,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
                     address.GrainId,
                     cancellationToken);
 
-            return result.Successful ? address : result.Value?.ToGrainAddress(address.GrainId);
+            return result.Successful ? address : result.Value.ToGrainAddress(address.GrainId);
         }
 
         /// <inheritdoc />
@@ -135,7 +135,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
                 address.GrainId,
                 cancellationToken);
 
-            if (current?.Value is null || current.Value.ActivationId != address.ActivationId.ToParsableString())
+            if (current is null || current.Value.ActivationId != address.ActivationId.ToParsableString())
                 return;
 
             // If the delete fails, the entry changed after the read and now belongs to another activation.
@@ -158,7 +158,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
                 grainId,
                 cancellationToken);
 
-            return current?.Value?.ToGrainAddress(grainId);
+            return current?.Value.ToGrainAddress(grainId);
         }
 
         /// <summary>

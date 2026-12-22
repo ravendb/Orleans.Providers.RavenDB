@@ -10,18 +10,18 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
         /// <summary>
         /// The grain ID; the key holds only its hash, so this keeps entries readable.
         /// </summary>
-        public string? GrainId { get; set; }
+        public string GrainId { get; set; } = null!;
 
-        public string? SiloAddress { get; set; }
+        public string SiloAddress { get; set; } = null!;
 
-        public string? ActivationId { get; set; }
+        public string ActivationId { get; set; } = null!;
 
         public long MembershipVersion { get; set; }
 
         public static GrainDirectoryEntry From(GrainAddress address) => new()
         {
             GrainId = address.GrainId.ToString(),
-            SiloAddress = address.SiloAddress?.ToParsableString(),
+            SiloAddress = address.SiloAddress!.ToParsableString(),
             ActivationId = address.ActivationId.ToParsableString(),
             MembershipVersion = address.MembershipVersion.Value
         };
@@ -29,8 +29,8 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
         public GrainAddress ToGrainAddress(Runtime.GrainId grainId) => new()
         {
             GrainId = grainId,
-            SiloAddress = SiloAddress is null ? null : Runtime.SiloAddress.FromParsableString(SiloAddress),
-            ActivationId = Runtime.ActivationId.FromParsableString(ActivationId!),
+            SiloAddress = Runtime.SiloAddress.FromParsableString(SiloAddress),
+            ActivationId = Runtime.ActivationId.FromParsableString(ActivationId),
             MembershipVersion = new MembershipVersion(MembershipVersion)
         };
     }

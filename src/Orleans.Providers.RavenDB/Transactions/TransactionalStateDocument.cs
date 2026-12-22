@@ -40,9 +40,9 @@ namespace Orleans.Providers.RavenDb.Transactions
         public List<PendingState> PendingStates { get; set; } = [];
 
         /// <summary>
-        /// Orleans' transaction metadata, as Orleans' JSON; null until the first store.
+        /// Orleans' transaction metadata, as Orleans' JSON.
         /// </summary>
-        public JObject? Metadata { get; set; }
+        public JObject Metadata { get; set; } = null!;
 
         /// <summary>
         /// A prepared state that is not committed yet.
@@ -67,12 +67,12 @@ namespace Orleans.Providers.RavenDb.Transactions
             /// <summary>
             /// The transaction manager's participant ID, as Orleans' JSON.
             /// </summary>
-            public JObject? TransactionManager { get; set; }
+            public JObject TransactionManager { get; set; } = null!;
 
             /// <summary>
             /// The prepared state, as Orleans' JSON.
             /// </summary>
-            public JObject? State { get; set; }
+            public JObject State { get; set; } = null!;
         }
     }
 }
