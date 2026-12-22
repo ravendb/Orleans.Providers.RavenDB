@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Newtonsoft.Json;
 using Orleans.Providers.RavenDb.Transactions;
 using Orleans.Runtime;
+using Orleans.Storage;
 using Orleans.TestingHost;
 using Orleans.Transactions;
 using Orleans.Transactions.Abstractions;
@@ -145,6 +146,20 @@ public class RavenDbTransactionalStateStorageTests
             SequenceId = sequenceId, TransactionId = $"t{sequenceId}", TimeStamp = DateTime.UtcNow,
             State = new TestState { State = (int)sequenceId }
         };
+    }
+
+    [Fact]
+    public async Task StoreWithAStaleETag_ReportsTheStoredAndTheCallersETag()
+    {
+        var (storage, _) = CreateStorageWithId<TestState>(_fixture, _useClusterWideTransactions);
+        var staleETag = await storage.Store(null, new TransactionalStateMetaData(), null, null, null);
+        var storedETag = await storage.Store(staleETag, new TransactionalStateMetaData(), null, null, null);
+
+        var error = await Assert.ThrowsAsync<InconsistentStateException>(
+            () => storage.Store(staleETag, new TransactionalStateMetaData(), null, null, null));
+
+        Assert.Equal(storedETag, error.StoredEtag);
+        Assert.Equal(staleETag, error.CurrentEtag);
     }
 
     // RavenDB errors arrive as OrleansException, with RavenDB's exception type and message in the inner exception.

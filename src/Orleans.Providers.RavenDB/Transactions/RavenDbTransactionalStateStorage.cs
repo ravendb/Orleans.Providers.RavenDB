@@ -115,10 +115,10 @@ namespace Orleans.Providers.RavenDb.Transactions
                 // A cluster-wide session doesn't accept a change vector on store, so compare it here. A null ETag means
                 // the caller saw no document, so any existing document is a conflict, with or without an atomic guard.
                 var document = await session.LoadAsync<TransactionalStateDocument>(_documentId);
-                var currentETag = document == null ? null : session.Advanced.GetChangeVectorFor(document);
-                if (currentETag != expectedETag)
+                var storedETag = document == null ? null : session.Advanced.GetChangeVectorFor(document);
+                if (storedETag != expectedETag)
                     throw new InconsistentStateException(
-                        $"Transactional state of grain {_grainId} was changed since it was loaded.", expectedETag, currentETag);
+                        $"Transactional state of grain {_grainId} was changed since it was loaded.", storedETag, expectedETag);
 
                 if (document == null)
                 {
