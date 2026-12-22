@@ -72,10 +72,17 @@ namespace Orleans.Providers.RavenDb.Transactions
         public async Task<TransactionalStorageLoadResponse<TState>> Load()
         {
             // The whole state is one document, so one read returns a consistent view of it.
-            using var session = _documentStore.OpenAsyncSession(_databaseName);
+            using var session = _documentStore.OpenAsyncSession(new SessionOptions
+            {
+                Database = _databaseName,
+                TransactionMode = _useClusterWideTransactions ? TransactionMode.ClusterWide : TransactionMode.SingleNode
+            });
             TransactionalStateDocument? document;
             try
             {
+                if (_useClusterWideTransactions)
+                    await EnsureNextReadIsCurrentAsync(session);
+
                 document = await session.LoadAsync<TransactionalStateDocument>(_documentId);
             }
             catch (RavenException ex)
@@ -146,6 +153,16 @@ namespace Orleans.Providers.RavenDb.Transactions
             {
                 throw Failure("store", ex);
             }
+        }
+
+        // A read is answered by one node, which can lag behind the cluster and miss a store that was already committed.
+        // Orleans would then treat that committed transaction as aborted. Only a cluster-wide write goes through the whole
+        // cluster, so send one that changes nothing: delete a document that never exists. It is ordered after every store
+        // committed before it, and the session's next read waits until its node has applied it.
+        private static async Task EnsureNextReadIsCurrentAsync(IAsyncDocumentSession session)
+        {
+            session.Delete(TransactionalStateDocument.ReadFenceId);
+            await session.SaveChangesAsync();
         }
 
         // Logs a RavenDB failure and returns it as an OrleansException, like the other providers in this package.

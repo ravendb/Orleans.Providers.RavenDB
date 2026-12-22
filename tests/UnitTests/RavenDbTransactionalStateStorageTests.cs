@@ -7,6 +7,7 @@ using Orleans.TestingHost;
 using Orleans.Transactions;
 using Orleans.Transactions.Abstractions;
 using Orleans.Transactions.TestKit.xUnit;
+using Raven.Client.Documents;
 using Raven.Client.Exceptions.Database;
 using UnitTests.Grains;
 using UnitTests.Infrastructure;
@@ -124,6 +125,37 @@ public class RavenDbTransactionalStateStorageTests
         {
             SequenceId = sequenceId, TransactionId = $"t{sequenceId}", TimeStamp = DateTime.UtcNow, State = state
         };
+    }
+
+    // Another silo has its own document store, which doesn't know the index of the last committed store. The server delays
+    // a read that carries an index until it has applied it, so that index must cover the committed store.
+    [Fact]
+    public async Task LoadFromAnotherSilo_WaitsForTheCommittedStore()
+    {
+        var (storage, documentId) = CreateStorageWithId<TestState>(_fixture, _useClusterWideTransactions);
+        await storage.Store(null, new TransactionalStateMetaData(), null, null, null);
+        using var session = _fixture.DocumentStore.OpenAsyncSession(_fixture.TestDatabaseName);
+        var committedIndex = session.Advanced.SessionInfo.LastClusterTransactionIndex;
+        long? readIndex = null;
+        using var otherStore = new DocumentStore { Urls = _fixture.DocumentStore.Urls };
+        otherStore.OnSucceedRequest += (_, args) =>
+        {
+            if (args.Request.Method == HttpMethod.Get && args.Url.Contains("/docs?", StringComparison.Ordinal)
+                && args.Request.Headers.TryGetValues("Known-Raft-Index", out var values))
+                readIndex = long.Parse(values.Single());
+        };
+        otherStore.Initialize();
+        var otherStorage = new RavenDbTransactionalStateStorage<TestState>(
+            otherStore, _fixture.TestDatabaseName, documentId, GrainId.Create("test", "other-silo"),
+            _useClusterWideTransactions, _fixture.OrleansJson, NullLogger.Instance);
+
+        var loaded = await otherStorage.Load();
+
+        Assert.NotNull(loaded.ETag);
+        if (_useClusterWideTransactions)
+            Assert.True(readIndex > committedIndex, $"read index {readIndex}, committed index {committedIndex}");
+        else
+            Assert.Null(readIndex);
     }
 
     [Fact]
