@@ -173,12 +173,15 @@ public class RavenDbTransactionalStateStorageTests
     }
 
     // RavenDB errors arrive as OrleansException, with RavenDB's exception type and message in the inner exception.
-    [Fact]
-    public async Task RavenDbErrors_AreWrappedInOrleansException()
+    [Theory]
+    [InlineData(false, nameof(DatabaseDoesNotExistException))]
+    [InlineData(true, nameof(AggregateException))]
+    public async Task RavenDbErrors_AreWrappedInOrleansException(bool serverIsDown, string expectedError)
     {
+        using var unreachableStore = new DocumentStore { Urls = ["http://127.0.0.1:1"] }.Initialize();
         var grainId = GrainId.Create("test", Guid.NewGuid().ToString("N"));
         var storage = new RavenDbTransactionalStateStorage<TestState>(
-            _fixture.DocumentStore,
+            serverIsDown ? unreachableStore : _fixture.DocumentStore,
             $"missing-{Guid.NewGuid():N}",
             $"TransactionalStates/test/state/{grainId.Key}",
             grainId,
@@ -189,8 +192,28 @@ public class RavenDbTransactionalStateStorageTests
         var load = await Assert.ThrowsAsync<OrleansException>(storage.Load);
         var store = await Assert.ThrowsAsync<OrleansException>(() => storage.Store(null, new TransactionalStateMetaData(), null, null, null));
 
-        Assert.Contains(nameof(DatabaseDoesNotExistException), load.InnerException?.Message);
-        Assert.Contains(nameof(DatabaseDoesNotExistException), store.InnerException?.Message);
+        Assert.Contains(expectedError, load.InnerException?.Message);
+        Assert.Contains(expectedError, store.InnerException?.Message);
+    }
+
+    [Fact]
+    public async Task LoadOfAStateOfAnotherType_IsWrappedInOrleansException()
+    {
+        var (listStorage, documentId) = CreateStorageWithId<List<TestState>>(_fixture, _useClusterWideTransactions);
+        var prepared = new PendingTransactionState<List<TestState>> { SequenceId = 1, TransactionId = "t1", State = [new() { State = 1 }] };
+        await listStorage.Store(null, new TransactionalStateMetaData(), [prepared], commitUpTo: 1, abortAfter: null);
+        var storage = new RavenDbTransactionalStateStorage<TestState>(
+            _fixture.DocumentStore,
+            _fixture.TestDatabaseName,
+            documentId,
+            GrainId.Create("test", "another-type"),
+            _useClusterWideTransactions,
+            _fixture.OrleansJson,
+            NullLogger.Instance);
+
+        var error = await Assert.ThrowsAsync<OrleansException>(storage.Load);
+
+        Assert.Contains(nameof(JsonSerializationException), error.InnerException?.Message);
     }
 
     public class StateWithOrleansTypes

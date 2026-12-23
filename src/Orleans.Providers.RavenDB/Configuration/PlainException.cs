@@ -1,5 +1,3 @@
-using Raven.Client.Exceptions;
-
 namespace Orleans.Providers.RavenDb.Configuration
 {
     /// <summary>
@@ -9,7 +7,7 @@ namespace Orleans.Providers.RavenDb.Configuration
     /// </summary>
     internal static class PlainException
     {
-        public static Exception From(RavenException exception) =>
+        public static Exception From(Exception exception) =>
             new($"{exception.GetType().FullName}: {exception.Message}");
     }
 }

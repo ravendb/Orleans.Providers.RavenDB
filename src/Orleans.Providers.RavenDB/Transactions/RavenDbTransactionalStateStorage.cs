@@ -73,30 +73,28 @@ namespace Orleans.Providers.RavenDb.Transactions
         /// <inheritdoc />
         public async Task<TransactionalStorageLoadResponse<TState>> Load()
         {
-            // The whole state is one document, so one read returns a consistent view of it.
-            using var session = OpenSession();
-            TransactionalStateDocument? document;
             try
             {
+                using var session = OpenSession();
                 if (_useClusterWideTransactions)
                     await EnsureNextReadIsCurrentAsync(session);
 
-                document = await session.LoadAsync<TransactionalStateDocument>(_documentId);
+                // The whole state is one document, so one read returns a consistent view of it.
+                var document = await session.LoadAsync<TransactionalStateDocument>(_documentId);
+                if (document == null)
+                    return new TransactionalStorageLoadResponse<TState>();
+
+                return new TransactionalStorageLoadResponse<TState>(
+                    session.Advanced.GetChangeVectorFor(document),
+                    document.CommittedState?.ToObject<TState>(_orleansJson) ?? new TState(),
+                    document.CommittedSequenceId,
+                    document.Metadata.ToObject<TransactionalStateMetaData>(_orleansJson)!,
+                    document.PendingStates.ConvertAll(ToPendingTransactionState));
             }
-            catch (RavenException ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 throw Failure("load", ex);
             }
-
-            if (document == null)
-                return new TransactionalStorageLoadResponse<TState>();
-
-            return new TransactionalStorageLoadResponse<TState>(
-                session.Advanced.GetChangeVectorFor(document),
-                document.CommittedState?.ToObject<TState>(_orleansJson) ?? new TState(),
-                document.CommittedSequenceId,
-                document.Metadata.ToObject<TransactionalStateMetaData>(_orleansJson)!,
-                document.PendingStates.ConvertAll(ToPendingTransactionState));
         }
 
         /// <inheritdoc />
@@ -143,7 +141,7 @@ namespace Orleans.Providers.RavenDb.Transactions
                     $"Transactional state of grain {_grainId} was changed since it was loaded: {ex.Message}",
                     PlainException.From(ex));
             }
-            catch (RavenException ex)
+            catch (Exception ex) when (ex is not (OperationCanceledException or InconsistentStateException))
             {
                 throw Failure("store", ex);
             }
@@ -166,7 +164,7 @@ namespace Orleans.Providers.RavenDb.Transactions
         }
 
         // Logs a RavenDB failure and returns it as an OrleansException, like the other providers in this package.
-        private OrleansException Failure(string operation, RavenException exception)
+        private OrleansException Failure(string operation, Exception exception)
         {
             _logger.LogError(exception, "RavenDB transactional state {Operation} failed for grain {GrainId}", operation, _grainId);
             return new OrleansException(

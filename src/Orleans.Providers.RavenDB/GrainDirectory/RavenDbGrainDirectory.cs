@@ -7,7 +7,6 @@ using Orleans.Runtime;
 using Raven.Client.Documents;
 using Raven.Client.Documents.Operations;
 using Raven.Client.Documents.Operations.CompareExchange;
-using Raven.Client.Exceptions;
 
 namespace Orleans.Providers.RavenDb.GrainDirectory
 {
@@ -195,7 +194,7 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             {
                 return await Operations.SendAsync(operation, token: cancellationToken);
             }
-            catch (RavenException ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "RavenDB grain directory {Operation} failed for GrainId={GrainId}", directoryOperation, grainId);
                 throw new OrleansException(

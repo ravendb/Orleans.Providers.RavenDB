@@ -290,21 +290,24 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         Assert.NotNull(stored);
     }
 
-    [Fact]
-    public async Task RavenDbErrors_AreWrappedInOrleansException()
+    [Theory]
+    [InlineData(false, nameof(DatabaseDoesNotExistException))]
+    [InlineData(true, nameof(AggregateException))]
+    public async Task RavenDbErrors_AreWrappedInOrleansException(bool serverIsDown, string expectedError)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        using var missingDatabaseDirectory = new RavenDbGrainDirectory(
+        using var unreachableStore = new DocumentStore { Urls = ["http://127.0.0.1:1"] }.Initialize();
+        using var failingDirectory = new RavenDbGrainDirectory(
             new RavenDbGrainDirectoryOptions
             {
-                DocumentStore = fixture.DocumentStore,
+                DocumentStore = serverIsDown ? unreachableStore : fixture.DocumentStore,
                 DatabaseName = $"missing-{Guid.NewGuid():N}",
                 EnsureDatabaseExists = false
             },
             Options.Create(new ClusterOptions { ClusterId = _clusterId, ServiceId = "test-service" }),
             loggerFactory.CreateLogger<RavenDbGrainDirectory>());
-        await missingDatabaseDirectory.Initialize(cancellationToken);
-        IGrainDirectory directory = missingDatabaseDirectory;
+        await failingDirectory.Initialize(cancellationToken);
+        IGrainDirectory directory = failingDirectory;
         var address = NewAddress(NewGrainId("error"));
 
         var register = await Assert.ThrowsAsync<OrleansException>(() => directory.Register(address, null, cancellationToken));
@@ -318,7 +321,7 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
         {
             var copy = serializer.Deserialize<Exception>(serializer.SerializeToArray<Exception>(error));
             Assert.IsType<OrleansException>(copy);
-            Assert.Contains(nameof(DatabaseDoesNotExistException), copy.InnerException?.Message);
+            Assert.Contains(expectedError, copy.InnerException?.Message);
         }
     }
 }
