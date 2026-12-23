@@ -163,7 +163,7 @@ public class RavenDbTransactionalStateStorageTests
     {
         var (storage, _) = CreateStorageWithId<TestState>(_fixture, _useClusterWideTransactions);
         var staleETag = await storage.Store(null, new TransactionalStateMetaData(), null, null, null);
-        var storedETag = await storage.Store(staleETag, new TransactionalStateMetaData(), null, null, null);
+        var storedETag = await storage.Store(staleETag, new TransactionalStateMetaData { TimeStamp = DateTime.UtcNow }, null, null, null);
 
         var error = await Assert.ThrowsAsync<InconsistentStateException>(
             () => storage.Store(staleETag, new TransactionalStateMetaData(), null, null, null));

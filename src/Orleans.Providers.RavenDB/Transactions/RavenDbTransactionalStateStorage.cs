@@ -129,8 +129,6 @@ namespace Orleans.Providers.RavenDb.Transactions
 
                 ApplyChanges(document, metadata, statesToPrepare, commitUpTo, abortAfter, _orleansJson);
 
-                WriteStamp.Bump(session.Advanced.GetMetadataFor(document));
-
                 await session.SaveChangesAsync();
                 return session.Advanced.GetChangeVectorFor(document);
             }

@@ -19,6 +19,8 @@ namespace Orleans.Providers.RavenDb.StorageProviders
     /// </summary>
     public class RavenDbGrainStorage : IGrainStorage, ILifecycleParticipant<ISiloLifecycle>
     {
+        private const string WriteStampMetadataKey = "Orleans-Write-Stamp";
+
         private readonly RavenDbGrainStorageOptions _options;
         private readonly ILogger<RavenDbGrainStorage> _logger;
         private readonly IActivatorProvider _activatorProvider;
@@ -120,7 +122,11 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                     using var blittableJson = inMemorySession!.JsonConverter.ToBlittable(grainState.State, documentInfo: null);
                     inMemorySession.JsonConverter.PopulateEntity(entity, key, blittableJson);
 
-                    WriteStamp.Bump(session.Advanced.GetMetadataFor(entity));
+                    // The session skips saving an unchanged document, so writing the same values would keep the change
+                    // vector (the ETag). Bump a metadata stamp on every write: Orleans expects a new ETag after each one.
+                    var metadata = session.Advanced.GetMetadataFor(entity);
+                    var stamp = metadata.ContainsKey(WriteStampMetadataKey) ? metadata.GetLong(WriteStampMetadataKey) : 0;
+                    metadata[WriteStampMetadataKey] = stamp + 1;
                 }
                 else if (grainState.ETag == null && _transactionMode == TransactionMode.SingleNode)
                 {
