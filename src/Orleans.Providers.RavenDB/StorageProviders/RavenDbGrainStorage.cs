@@ -148,16 +148,11 @@ namespace Orleans.Providers.RavenDb.StorageProviders
             catch (Raven.Client.Exceptions.ConcurrencyException ex)
             {
                 _logger.LogWarning(ex, "Concurrency exception writing state for stateName={StateName}, grainId={GrainId}", stateName, grainId);
-                // The cause is carried as a plain exception rather than as ex itself. Orleans
-                // serializes exceptions when they cross a grain boundary and has no codec for
-                // RavenDB's ConcurrencyException, so attaching it directly replaces this
-                // exception with a CodecNotFoundException on the caller. This keeps the failing
-                // type and message available for diagnosis while still crossing the wire.
                 // InconsistentStateException is the type Orleans expects for a stale ETag: it deactivates the
                 // grain, so the next call reads the current state.
                 throw new InconsistentStateException(
                     $"Concurrency exception writing state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}",
-                    new Exception($"{ex.GetType().FullName}: {ex.Message}"));
+                    PlainException.From(ex));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -225,7 +220,7 @@ namespace Orleans.Providers.RavenDb.StorageProviders
                 // As in WriteStateAsync: the type Orleans expects for a stale ETag, with the cause as a plain exception.
                 throw new InconsistentStateException(
                     $"Concurrency exception clearing state for grain {grainId}. Exception={Environment.NewLine}{ex.Message}",
-                    new Exception($"{ex.GetType().FullName}: {ex.Message}"));
+                    PlainException.From(ex));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

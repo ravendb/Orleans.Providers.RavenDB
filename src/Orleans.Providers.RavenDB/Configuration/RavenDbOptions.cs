@@ -11,6 +11,7 @@ namespace Orleans.Providers.RavenDb.Configuration
     {
         /// <summary>
         /// The name of the RavenDB database to connect to.
+        /// The grain directory and the transactional state storage use the database of <see cref="DocumentStore"/> instead, if it has one.
         /// </summary>
         public string? DatabaseName { get; set; }
 
@@ -44,5 +45,15 @@ namespace Orleans.Providers.RavenDb.Configuration
         /// Allows injecting a custom RavenDB document store. If set, the internal creation will be skipped.
         /// </summary>
         public IDocumentStore? DocumentStore { get; set; }
+
+        internal string? GetDatabaseName() => DocumentStore?.Database ?? DatabaseName;
+
+        internal IDocumentStore CreateDocumentStore() => new DocumentStore
+        {
+            Database = DatabaseName,
+            Urls = Urls,
+            Certificate = Certificate,
+            Conventions = Conventions
+        }.Initialize();
     }
 }

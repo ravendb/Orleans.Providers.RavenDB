@@ -6,7 +6,7 @@
 
 ## 📌 Overview
 
-**RavenDB-Orleans Provider** is a [Microsoft Orleans](https://dotnet.github.io/orleans/) storage provider that integrates [RavenDB](https://ravendb.net/) as a backing store for grain persistence, reminders, and clustering.
+**RavenDB-Orleans Provider** is a [Microsoft Orleans](https://dotnet.github.io/orleans/) storage provider that integrates [RavenDB](https://ravendb.net/) as a backing store for grain persistence, reminders, clustering, the grain directory, and transactions.
 
 This provider enables **high-performance, distributed applications** that leverage the event-driven, distributed actor model of Orleans with the **scalability and flexibility of RavenDB**.
 
@@ -16,6 +16,8 @@ This provider enables **high-performance, distributed applications** that levera
 ✔ **Grain Storage** – Persist and retrieve Orleans grain states using RavenDB.  
 ✔ **Reminders Provider** – Stores Orleans timers and reminders in RavenDB.  
 ✔ **Clustering Support** – Uses RavenDB for **Orleans cluster membership management**.  
+✔ **Grain Directory** – Tracks which silo runs each grain, using RavenDB compare-exchange values.  
+✔ **Transactions** – Stores Orleans transactional state, with cluster-wide RavenDB transactions by default.  
 ✔ **Optimized Queries** – Efficient indexing and querying using **RavenDB’s built-in indexing**.  
 ✔ **Fully Asynchronous** – Non-blocking, highly scalable storage provider.  
 ✔ **Orleans 10 on .NET 8 and later** – Built for Orleans 10.4.2; the package targets .NET 8 and runs on .NET 8 and .NET 10.  
@@ -92,6 +94,85 @@ var client = Host.CreateDefaultBuilder(args)
 			});
 	}).Build();
 ```
+
+### Grain directory
+
+The grain directory records which silo runs each grain activation. Use it for all grain types:
+
+```csharp
+siloBuilder.UseRavenDbGrainDirectoryAsDefault(options =>
+{
+	options.Urls = new[] { "http://localhost:8080" };
+	options.DatabaseName = "OrleansDemo";
+});
+```
+
+or register it under a name and opt in per grain type:
+
+```csharp
+siloBuilder.AddRavenDbGrainDirectory("ravendb", options =>
+{
+	options.Urls = new[] { "http://localhost:8080" };
+	options.DatabaseName = "OrleansDemo";
+});
+
+[GrainDirectory("ravendb")]
+public class PaymentGrain : Grain, IPaymentGrain
+{
+}
+```
+
+Grain types without the attribute keep Orleans' default directory, unless one is registered with
+`UseRavenDbGrainDirectoryAsDefault`.
+
+Each active grain is one compare-exchange value, with the key `{ClusterId}/directory/{grain ID}`.
+Compare-exchange keys are case-insensitive and limited to 512 bytes: don't use grain IDs that differ only by case, and
+keep the cluster ID and grain keys short.
+Compare-exchange writes go through the RavenDB cluster's consensus, so on a multi-node database two silos can't both
+register the same grain. When a silo stops without cleaning up and membership declares it dead, Orleans replaces or
+removes each of its entries the next time that grain is called. Entries have no expiry: the entry of a grain that is
+never called again stays in the database.
+
+### Transactions
+
+Transactional state (`ITransactionalState<T>`, Orleans' ACID transactions across grains) can be stored in RavenDB.
+Enable transactions on the silos and the clients, and register the storage:
+
+```csharp
+siloBuilder
+	.UseTransactions()
+	.AddRavenDbTransactionalStateStorageAsDefault(options =>
+	{
+		options.Urls = new[] { "http://localhost:8080" };
+		options.DatabaseName = "OrleansDemo";
+	});
+
+clientBuilder.UseTransactions();
+```
+
+`AddRavenDbTransactionalStateStorage("name", ...)` registers it under a name, for states declared with
+`[TransactionalState("state", "name")]`.
+
+Each grain's state is one document in the `TransactionalStates` collection, with the ID
+`TransactionalStates/{ServiceId}/{grain ID}/{state name}`: the committed state, the prepared states that are not
+committed yet, and Orleans' transaction metadata. Every store saves that document in one RavenDB transaction.
+The states are written with Orleans' JSON converters, not the document store's conventions, so grain IDs and grain
+references inside a state are kept, whatever document store is used.
+Document IDs are case-insensitive and limited to 512 bytes: don't use grain keys, state names or service IDs that differ
+only by case (they would share one state), and keep them short.
+
+**Cluster-wide transactions are the default** (unlike grain storage, where they are opt-in). On a database with more
+than one node, two nodes can each accept a conflicting write; when they replicate, one of the writes is lost, even
+after Orleans reported its transaction as committed. A cluster-wide transaction is accepted by the RavenDB cluster's
+consensus, so only one of the writes succeeds. A grain that loads its state also waits until its node has every store
+committed so far, so it does not start from an old copy. This costs an extra consensus step per store and per load.
+
+Both need a majority of the cluster's nodes. If a node loses its connection to the others, the first request sent through
+it can hang until it is back; later requests time out after about 15 seconds and move to another node.
+
+Set `UseClusterWideTransactions = false` only when the database is on a single node (replication factor 1) and will
+stay there: single-node transactions are faster and safe there. Switching an existing database between the two modes
+is not supported.
 
 ### Notes
 

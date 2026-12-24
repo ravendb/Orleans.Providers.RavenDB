@@ -1,0 +1,200 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Orleans.Configuration;
+using Orleans.GrainDirectory;
+using Orleans.Providers.RavenDb.Configuration;
+using Orleans.Runtime;
+using Raven.Client.Documents;
+using Raven.Client.Documents.Operations;
+using Raven.Client.Documents.Operations.CompareExchange;
+
+namespace Orleans.Providers.RavenDb.GrainDirectory
+{
+    /// <summary>
+    /// A grain directory that stores each registration as a RavenDB compare-exchange value.
+    /// </summary>
+    /// <remarks>
+    /// Compare-exchange values are written through the RavenDB cluster's consensus, so two silos that register the same
+    /// grain at the same time get the same winner even when they talk to different nodes of a multi-node database.
+    /// The key is <c>{ClusterId}/directory/{GrainId}</c>. Compare-exchange keys are case-insensitive and limited to 512 bytes,
+    /// so grain IDs must be short and must not differ only by case.
+    /// </remarks>
+    public class RavenDbGrainDirectory : IGrainDirectory, ILifecycleParticipant<ISiloLifecycle>, IDisposable
+    {
+        private readonly RavenDbGrainDirectoryOptions _options;
+        private readonly ILogger<RavenDbGrainDirectory> _logger;
+        private readonly string _keyPrefix;
+        private IDocumentStore? _documentStore;
+        private bool _ownsDocumentStore;
+        private OperationExecutor? _operations;
+
+        /// <summary>
+        /// Initializes a new instance of the <see cref="RavenDbGrainDirectory"/> class.
+        /// </summary>
+        /// <param name="options">The RavenDB grain directory options.</param>
+        /// <param name="clusterOptions">The cluster options; entries are scoped by <see cref="ClusterOptions.ClusterId"/>.</param>
+        /// <param name="logger">The logger.</param>
+        public RavenDbGrainDirectory(
+            RavenDbGrainDirectoryOptions options,
+            IOptions<ClusterOptions> clusterOptions,
+            ILogger<RavenDbGrainDirectory> logger)
+        {
+            ArgumentNullException.ThrowIfNull(options);
+            ArgumentNullException.ThrowIfNull(clusterOptions);
+            ArgumentNullException.ThrowIfNull(logger);
+
+            _options = options;
+            _logger = logger;
+            _keyPrefix = $"{clusterOptions.Value.ClusterId}/directory/";
+        }
+
+        private OperationExecutor Operations =>
+            _operations ?? throw new InvalidOperationException($"{nameof(RavenDbGrainDirectory)} is not initialized.");
+
+        /// <inheritdoc />
+        public Task<GrainAddress?> Register(GrainAddress address) => Register(address, null, CancellationToken.None);
+
+        /// <inheritdoc />
+        public Task<GrainAddress?> Register(GrainAddress address, CancellationToken cancellationToken) =>
+            Register(address, null, cancellationToken);
+
+        /// <inheritdoc />
+        public Task<GrainAddress?> Register(GrainAddress address, GrainAddress? previousAddress) =>
+            Register(address, previousAddress, CancellationToken.None);
+
+        /// <summary>
+        /// Registers <paramref name="address"/> if the grain has no entry, or replaces the entry when it is
+        /// <paramref name="previousAddress"/> (compared by activation ID). Otherwise leaves the entry unchanged.
+        /// </summary>
+        /// <returns>The grain's registered entry, or null if the entry was removed before it could be replaced.</returns>
+        public async Task<GrainAddress?> Register(GrainAddress address, GrainAddress? previousAddress, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(address);
+
+            var key = GetKey(address.GrainId);
+            var current = await SendAsync(
+                new GetCompareExchangeValueOperation<GrainDirectoryEntry>(key),
+                nameof(Register),
+                address.GrainId,
+                cancellationToken);
+
+            if (current is not null && current.Value.ActivationId != previousAddress?.ActivationId.ToParsableString())
+                return current.Value.ToGrainAddress(address.GrainId);
+
+            // The put succeeds only if the entry still has the index that was read; index 0 means there is no entry.
+            var result = await SendAsync(
+                new PutCompareExchangeValueOperation<GrainDirectoryEntry>(key, GrainDirectoryEntry.From(address), current?.Index ?? 0),
+                nameof(Register),
+                address.GrainId,
+                cancellationToken);
+
+            return result.Successful ? address : result.Value?.ToGrainAddress(address.GrainId);
+        }
+
+        /// <inheritdoc />
+        public Task Unregister(GrainAddress address) => Unregister(address, CancellationToken.None);
+
+        /// <summary>
+        /// Removes the grain's entry if it still points to the activation of <paramref name="address"/>.
+        /// </summary>
+        public async Task Unregister(GrainAddress address, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(address);
+
+            var key = GetKey(address.GrainId);
+            var current = await SendAsync(
+                new GetCompareExchangeValueOperation<GrainDirectoryEntry>(key),
+                nameof(Unregister),
+                address.GrainId,
+                cancellationToken);
+
+            if (current is null || current.Value.ActivationId != address.ActivationId.ToParsableString())
+                return;
+
+            // If the delete fails, the entry changed after the read and now belongs to another activation.
+            await SendAsync(
+                new DeleteCompareExchangeValueOperation<GrainDirectoryEntry>(key, current.Index),
+                nameof(Unregister),
+                address.GrainId,
+                cancellationToken);
+        }
+
+        /// <inheritdoc />
+        public Task<GrainAddress?> Lookup(GrainId grainId) => Lookup(grainId, CancellationToken.None);
+
+        /// <inheritdoc />
+        public async Task<GrainAddress?> Lookup(GrainId grainId, CancellationToken cancellationToken)
+        {
+            var current = await SendAsync(
+                new GetCompareExchangeValueOperation<GrainDirectoryEntry>(GetKey(grainId)),
+                nameof(Lookup),
+                grainId,
+                cancellationToken);
+
+            return current?.Value.ToGrainAddress(grainId);
+        }
+
+        /// <summary>
+        /// Does nothing: Orleans replaces or removes an entry that points to a dead silo when it next registers or looks up
+        /// that grain.
+        /// </summary>
+        public Task UnregisterSilos(List<SiloAddress> siloAddresses) => Task.CompletedTask;
+
+        /// <inheritdoc />
+        public void Participate(ISiloLifecycle lifecycle) =>
+            lifecycle.Subscribe(nameof(RavenDbGrainDirectory), ServiceLifecycleStage.RuntimeInitialize, Initialize);
+
+        /// <summary>
+        /// Connects to RavenDB and creates the database if <see cref="RavenDbOptions.EnsureDatabaseExists"/> is set.
+        /// </summary>
+        public async Task Initialize(CancellationToken cancellationToken = default)
+        {
+            _ownsDocumentStore = _options.DocumentStore is null;
+            _documentStore = _options.DocumentStore ?? _options.CreateDocumentStore();
+
+            var databaseName = _options.GetDatabaseName()!;
+            _operations = _documentStore.Operations.ForDatabase(databaseName);
+
+            if (_options.EnsureDatabaseExists)
+            {
+                await RavenDbDatabaseInitializer.EnsureDatabaseExistsAsync(
+                    _documentStore,
+                    databaseName,
+                    cancellationToken);
+            }
+
+            _logger.LogInformation("RavenDB grain directory initialized for key prefix {KeyPrefix}.", _keyPrefix);
+        }
+
+        /// <summary>
+        /// Disposes the document store if this directory created it.
+        /// </summary>
+        public void Dispose()
+        {
+            if (_ownsDocumentStore)
+                _documentStore?.Dispose();
+        }
+
+        // Logs a RavenDB failure and rethrows it as an OrleansException, like the other providers in this package.
+        private async Task<TResult> SendAsync<TResult>(
+            IOperation<TResult> operation,
+            string directoryOperation,
+            GrainId grainId,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await Operations.SendAsync(operation, token: cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "RavenDB grain directory {Operation} failed for GrainId={GrainId}", directoryOperation, grainId);
+                throw new OrleansException(
+                    $"RavenDB grain directory {directoryOperation} failed for grain {grainId}.",
+                    PlainException.From(ex));
+            }
+        }
+
+        private string GetKey(GrainId grainId) => $"{_keyPrefix}{grainId}";
+    }
+}
