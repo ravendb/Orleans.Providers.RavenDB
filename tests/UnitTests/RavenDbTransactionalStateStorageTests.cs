@@ -183,7 +183,7 @@ public class RavenDbTransactionalStateStorageTests
         var storage = new RavenDbTransactionalStateStorage<TestState>(
             serverIsDown ? unreachableStore : _fixture.DocumentStore,
             $"missing-{Guid.NewGuid():N}",
-            $"TransactionalStates/test/state/{grainId.Key}",
+            $"TransactionalStates/test/{grainId}/state",
             grainId,
             _useClusterWideTransactions,
             _fixture.OrleansJson,
@@ -270,7 +270,7 @@ public class RavenDbTransactionalStateStorageTests
         where TState : class, new()
     {
         var grainId = GrainId.Create("test", Guid.NewGuid().ToString("N"));
-        var documentId = $"TransactionalStates/test/state/{grainId.Key}";
+        var documentId = $"TransactionalStates/test/{grainId}/state";
         var storage = new RavenDbTransactionalStateStorage<TState>(
             // A plain store with default conventions: the storage must not depend on the store's serialization settings.
             fixture.DocumentStore,

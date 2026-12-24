@@ -121,7 +121,7 @@ namespace Orleans.Providers.RavenDb.Transactions
 
                 if (document == null)
                 {
-                    document = new TransactionalStateDocument { GrainId = _grainId.ToString() };
+                    document = new TransactionalStateDocument();
                     await session.StoreAsync(document, _documentId);
                     session.Advanced.GetMetadataFor(document)[Constants.Documents.Metadata.Collection] =
                         TransactionalStateDocument.CollectionName;

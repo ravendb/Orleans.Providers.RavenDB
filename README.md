@@ -125,7 +125,9 @@ public class PaymentGrain : Grain, IPaymentGrain
 Grain types without the attribute keep Orleans' default directory, unless one is registered with
 `UseRavenDbGrainDirectoryAsDefault`.
 
-Each active grain is one compare-exchange value, with the key `{ClusterId}/directory/{SHA-256 of the grain ID}`.
+Each active grain is one compare-exchange value, with the key `{ClusterId}/directory/{grain ID}`.
+Compare-exchange keys are case-insensitive and limited to 512 bytes: don't use grain IDs that differ only by case, and
+keep the cluster ID and grain keys short.
 Compare-exchange writes go through the RavenDB cluster's consensus, so on a multi-node database two silos can't both
 register the same grain. When a silo stops without cleaning up and membership declares it dead, Orleans replaces or
 removes each of its entries the next time that grain is called. Entries have no expiry: the entry of a grain that is
@@ -152,13 +154,12 @@ clientBuilder.UseTransactions();
 `[TransactionalState("state", "name")]`.
 
 Each grain's state is one document in the `TransactionalStates` collection, with the ID
-`TransactionalStates/{ServiceId}/{state name}/{SHA-256 of the grain ID}`: the committed state, the prepared states that
-are not committed yet, and Orleans' transaction metadata. Every store saves that document in one RavenDB transaction.
+`TransactionalStates/{ServiceId}/{grain ID}/{state name}`: the committed state, the prepared states that are not
+committed yet, and Orleans' transaction metadata. Every store saves that document in one RavenDB transaction.
 The states are written with Orleans' JSON converters, not the document store's conventions, so grain IDs and grain
 references inside a state are kept, whatever document store is used.
-Document IDs are case-insensitive, so two state names (or service IDs) that differ only by case share one document.
-Keep `ServiceId` and state names short: in a cluster-wide transaction each document has a compare-exchange guard whose
-key holds the document ID, and compare-exchange keys are limited to 512 bytes.
+Document IDs are case-insensitive and limited to 512 bytes: don't use grain keys, state names or service IDs that differ
+only by case (they would share one state), and keep them short.
 
 **Cluster-wide transactions are the default** (unlike grain storage, where they are opt-in). On a database with more
 than one node, two nodes can each accept a conflicting write; when they replicate, one of the writes is lost, even

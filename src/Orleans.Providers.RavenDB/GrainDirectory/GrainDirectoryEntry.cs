@@ -7,11 +7,6 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
     /// </summary>
     internal sealed class GrainDirectoryEntry
     {
-        /// <summary>
-        /// The grain ID; the key holds only its hash, so this keeps entries readable.
-        /// </summary>
-        public string GrainId { get; set; } = null!;
-
         public string SiloAddress { get; set; } = null!;
 
         public string ActivationId { get; set; } = null!;
@@ -20,13 +15,12 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
 
         public static GrainDirectoryEntry From(GrainAddress address) => new()
         {
-            GrainId = address.GrainId.ToString(),
             SiloAddress = address.SiloAddress!.ToParsableString(),
             ActivationId = address.ActivationId.ToParsableString(),
             MembershipVersion = address.MembershipVersion.Value
         };
 
-        public GrainAddress ToGrainAddress(Runtime.GrainId grainId) => new()
+        public GrainAddress ToGrainAddress(GrainId grainId) => new()
         {
             GrainId = grainId,
             SiloAddress = Runtime.SiloAddress.FromParsableString(SiloAddress),

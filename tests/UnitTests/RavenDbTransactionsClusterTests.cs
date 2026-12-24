@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using Orleans;
 using Orleans.Runtime;
 using Orleans.Transactions;
@@ -80,13 +78,12 @@ public class RavenDbTransactionsClusterTests : IClassFixture<RavenDbTransactions
     public async Task CommittedBalance_IsStoredInOneDocumentPerGrainState()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var account = NewAccount();
+        // RavenDB would replace a document ID that ends with '|'.
+        var account = NewAccount() + "|";
         await Account(account).Deposit(100);
 
-        // The ID is TransactionalStates/{ServiceId}/{state name}/{SHA-256 of "{grain type}/{grain key}", lower-case hex}.
         var grainId = Account(account).GetGrainId();
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{grainId.Type}/{grainId.Key}")));
-        var documentId = $"TransactionalStates/{_fixture.HostedCluster.Options.ServiceId}/{BankAccountGrain.StateName}/{hash}";
+        var documentId = $"TransactionalStates/{_fixture.HostedCluster.Options.ServiceId}/{grainId}/{BankAccountGrain.StateName}";
 
         // Orleans may confirm the commit in a later store, so wait until the document holds the committed balance.
         var deadline = DateTime.UtcNow + CommitTimeout;
@@ -98,7 +95,6 @@ public class RavenDbTransactionsClusterTests : IClassFixture<RavenDbTransactions
             {
                 // Plain JSON: a type name only where the declared type isn't enough, so none here.
                 Assert.Equal("""{"Value":100}""", document.CommittedState.ToString(Newtonsoft.Json.Formatting.None));
-                Assert.Equal(grainId.ToString(), document.GrainId);
                 Assert.Equal("TransactionalStates", session.Advanced.GetMetadataFor(document)[Constants.Documents.Metadata.Collection]);
                 return;
             }
@@ -125,8 +121,6 @@ public class RavenDbTransactionsClusterTests : IClassFixture<RavenDbTransactions
     // Only the fields this test reads; the rest of the stored document is ignored.
     private sealed class StoredAccountDocument
     {
-        public string GrainId { get; set; } = null!;
-
         public JObject? CommittedState { get; set; }
     }
 }

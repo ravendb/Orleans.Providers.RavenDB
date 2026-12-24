@@ -85,31 +85,6 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
     }
 
     [Fact]
-    public async Task GrainIdsDifferingOnlyInCase_AreSeparateEntries()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var suffix = Guid.NewGuid().ToString("N");
-        var lower = NewAddress(GrainId.Parse($"user/case_{suffix}"));
-        var upper = NewAddress(GrainId.Parse($"user/CASE_{suffix.ToUpperInvariant()}"));
-
-        Assert.Equal(lower, await GrainDirectory.Register(lower, null, cancellationToken));
-        Assert.Equal(upper, await GrainDirectory.Register(upper, null, cancellationToken));
-
-        Assert.Equal(lower, await GrainDirectory.Lookup(lower.GrainId, cancellationToken));
-        Assert.Equal(upper, await GrainDirectory.Lookup(upper.GrainId, cancellationToken));
-    }
-
-    [Fact]
-    public async Task LongGrainId_CanBeRegistered()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var address = NewAddress(NewGrainId(new string('x', 1000)));
-
-        Assert.Equal(address, await GrainDirectory.Register(address, null, cancellationToken));
-        Assert.Equal(address, await GrainDirectory.Lookup(address.GrainId, cancellationToken));
-    }
-
-    [Fact]
     public async Task SameGrainIdInAnotherCluster_IsSeparateEntry()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -248,15 +223,14 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
     }
 
     [Fact]
-    public async Task Register_StoresTheEntryUnderTheHashedKey()
+    public async Task Register_StoresTheEntryUnderTheGrainId()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var address = NewAddress(GrainId.Parse("user/pinned"));
         await GrainDirectory.Register(address, null, cancellationToken);
 
         // The key format is stored data: changing it would orphan the entries of running clusters.
-        // SHA-256 of "user/pinned", in lower-case hex.
-        var key = $"{_clusterId}/directory/b2a0ad159391b97c512cc8f9400aa8c9241c296e7ae3ca833d2aae2f0b7e60b7";
+        var key = $"{_clusterId}/directory/user/pinned";
         var stored = await fixture.DocumentStore.Operations.SendAsync(
             new GetCompareExchangeValueOperation<object>(key),
             token: cancellationToken);

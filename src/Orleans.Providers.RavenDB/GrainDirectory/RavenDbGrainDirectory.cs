@@ -16,8 +16,8 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
     /// <remarks>
     /// Compare-exchange values are written through the RavenDB cluster's consensus, so two silos that register the same
     /// grain at the same time get the same winner even when they talk to different nodes of a multi-node database.
-    /// The key is <c>{ClusterId}/directory/{hash}</c>, where the hash is the SHA-256 of the grain ID in lower-case hex:
-    /// compare-exchange keys are case-insensitive and limited to 512 bytes, while grain IDs are case-sensitive and unbounded.
+    /// The key is <c>{ClusterId}/directory/{GrainId}</c>. Compare-exchange keys are case-insensitive and limited to 512 bytes,
+    /// so grain IDs must be short and must not differ only by case.
     /// </remarks>
     public class RavenDbGrainDirectory : IGrainDirectory, ILifecycleParticipant<ISiloLifecycle>, IDisposable
     {
@@ -203,6 +203,6 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
             }
         }
 
-        private string GetKey(GrainId grainId) => GrainIdHash.AppendTo(_keyPrefix, grainId);
+        private string GetKey(GrainId grainId) => $"{_keyPrefix}{grainId}";
     }
 }

@@ -19,12 +19,6 @@ namespace Orleans.Providers.RavenDb.Transactions
         public const string CollectionName = "TransactionalStates";
 
         /// <summary>
-        /// The grain that owns the state. The document ID holds only a hash of it, so this is for people reading the
-        /// database.
-        /// </summary>
-        public string GrainId { get; set; } = null!;
-
-        /// <summary>
         /// The sequence ID of <see cref="CommittedState"/>; 0 while nothing has been committed.
         /// </summary>
         public long CommittedSequenceId { get; set; }
