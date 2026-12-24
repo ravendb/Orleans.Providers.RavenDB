@@ -82,9 +82,8 @@ public class RavenDbTransactionalStateHostingTests
         }
     }
 
-    // The validator treats an empty DatabaseName as not set, so the factory must use the store's database too.
     [Fact]
-    public async Task Initialize_WithAnEmptyDatabaseName_UsesTheDatabaseOfTheGivenStore()
+    public async Task Initialize_WithADocumentStoreDatabase_UsesItInsteadOfDatabaseName()
     {
         var databaseName = $"tx-hosting-{Guid.NewGuid():N}";
         using var documentStore = new DocumentStore { Urls = [RavenDbFixture.ServerUrl.AbsoluteUri], Database = databaseName }.Initialize();
@@ -94,7 +93,7 @@ public class RavenDbTransactionalStateHostingTests
                 .UseOrleans(silo => silo.UseLocalhostClustering().AddRavenDbTransactionalStateStorageAsDefault(options =>
                 {
                     options.DocumentStore = documentStore;
-                    options.DatabaseName = "";
+                    options.DatabaseName = $"other-{Guid.NewGuid():N}";
                 }))
                 .Build();
             var factory = (RavenDbTransactionalStateStorageFactory)host.Services.GetRequiredService<ITransactionalStateStorageFactory>();

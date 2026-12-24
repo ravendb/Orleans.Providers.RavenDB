@@ -126,47 +126,21 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
     }
 
     [Fact]
-    public async Task DocumentStoreWithAnotherDefaultDatabase_UsesDatabaseName()
+    public async Task DocumentStoreWithoutADatabase_UsesDatabaseName()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        using var sharedStore = new DocumentStore
-        {
-            Urls = fixture.DocumentStore.Urls,
-            Database = $"other-{Guid.NewGuid():N}"
-        }.Initialize();
-        using var sharedStoreDirectory = new RavenDbGrainDirectory(
+        using var store = new DocumentStore { Urls = fixture.DocumentStore.Urls }.Initialize();
+        using var storeDirectory = new RavenDbGrainDirectory(
             new RavenDbGrainDirectoryOptions
             {
-                DocumentStore = sharedStore,
+                DocumentStore = store,
                 DatabaseName = fixture.DocumentStore.Database,
                 EnsureDatabaseExists = false
             },
             Options.Create(new ClusterOptions { ClusterId = _clusterId, ServiceId = "test-service" }),
             loggerFactory.CreateLogger<RavenDbGrainDirectory>());
-        await sharedStoreDirectory.Initialize(cancellationToken);
-        var address = NewAddress(NewGrainId("database"));
-
-        Assert.Equal(address, await sharedStoreDirectory.Register(address, null, cancellationToken));
-
-        Assert.Equal(address, await GrainDirectory.Lookup(address.GrainId, cancellationToken));
-    }
-
-    // The validator treats an empty DatabaseName as not set, so the directory must use the store's database too.
-    [Fact]
-    public async Task EmptyDatabaseName_UsesTheDatabaseOfTheGivenStore()
-    {
-        var cancellationToken = TestContext.Current.CancellationToken;
-        using var storeDirectory = new RavenDbGrainDirectory(
-            new RavenDbGrainDirectoryOptions
-            {
-                DocumentStore = fixture.DocumentStore,
-                DatabaseName = "",
-                EnsureDatabaseExists = false
-            },
-            Options.Create(new ClusterOptions { ClusterId = _clusterId, ServiceId = "test-service" }),
-            loggerFactory.CreateLogger<RavenDbGrainDirectory>());
         await storeDirectory.Initialize(cancellationToken);
-        var address = NewAddress(NewGrainId("empty-database-name"));
+        var address = NewAddress(NewGrainId("database"));
 
         Assert.Equal(address, await storeDirectory.Register(address, null, cancellationToken));
 
@@ -296,12 +270,15 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
     public async Task RavenDbErrors_AreWrappedInOrleansException(bool serverIsDown, string expectedError)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        using var unreachableStore = new DocumentStore { Urls = ["http://127.0.0.1:1"] }.Initialize();
+        using var failingStore = new DocumentStore
+        {
+            Urls = serverIsDown ? ["http://127.0.0.1:1"] : fixture.DocumentStore.Urls,
+            Database = $"missing-{Guid.NewGuid():N}"
+        }.Initialize();
         using var failingDirectory = new RavenDbGrainDirectory(
             new RavenDbGrainDirectoryOptions
             {
-                DocumentStore = serverIsDown ? unreachableStore : fixture.DocumentStore,
-                DatabaseName = $"missing-{Guid.NewGuid():N}",
+                DocumentStore = failingStore,
                 EnsureDatabaseExists = false
             },
             Options.Create(new ClusterOptions { ClusterId = _clusterId, ServiceId = "test-service" }),

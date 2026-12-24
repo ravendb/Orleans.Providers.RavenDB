@@ -11,6 +11,7 @@ namespace Orleans.Providers.RavenDb.Configuration
     {
         /// <summary>
         /// The name of the RavenDB database to connect to.
+        /// The grain directory and the transactional state storage use the database of <see cref="DocumentStore"/> instead, if it has one.
         /// </summary>
         public string? DatabaseName { get; set; }
 
@@ -45,9 +46,7 @@ namespace Orleans.Providers.RavenDb.Configuration
         /// </summary>
         public IDocumentStore? DocumentStore { get; set; }
 
-        // An empty DatabaseName means "not set": use the default database of the given store.
-        internal string? GetDatabaseName() =>
-            string.IsNullOrEmpty(DatabaseName) ? DocumentStore?.Database : DatabaseName;
+        internal string? GetDatabaseName() => DocumentStore?.Database ?? DatabaseName;
 
         internal IDocumentStore CreateDocumentStore() => new DocumentStore
         {
