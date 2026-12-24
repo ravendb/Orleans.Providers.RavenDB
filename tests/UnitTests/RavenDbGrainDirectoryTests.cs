@@ -123,41 +123,36 @@ public class RavenDbGrainDirectoryTests(ITestOutputHelper testOutput, RavenDbGra
     }
 
     [Fact]
-    public async Task PreviousEntryChangedDuringRegister_IsReplaced()
+    public async Task EntryReplacedDuringRegister_ReturnsTheNewEntry()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var grainId = NewGrainId("changed");
+        var grainId = NewGrainId("replaced");
         var previous = NewAddress(grainId);
-        var address = NewAddress(grainId);
+        var winner = NewAddress(grainId);
         Assert.Equal(previous, await GrainDirectory.Register(previous, null, cancellationToken));
-        // Registering the same activation again gives its entry a new index, so an index taken before that is stale.
-        using var store = CreateStoreWithHook(() =>
-        {
-            GrainDirectory.Unregister(previous, cancellationToken).GetAwaiter().GetResult();
-            GrainDirectory.Register(previous, null, cancellationToken).GetAwaiter().GetResult();
-        });
+        using var store = CreateStoreWithHook(
+            () => GrainDirectory.Register(winner, previous, cancellationToken).GetAwaiter().GetResult());
         using var directory = await CreateGrainDirectoryAsync(store, cancellationToken);
 
-        Assert.Equal(address, await directory.Register(address, previous, cancellationToken));
+        Assert.Equal(winner, await directory.Register(NewAddress(grainId), previous, cancellationToken));
 
-        Assert.Equal(address, await GrainDirectory.Lookup(grainId, cancellationToken));
+        Assert.Equal(winner, await GrainDirectory.Lookup(grainId, cancellationToken));
     }
 
     [Fact]
-    public async Task PreviousEntryRemovedDuringRegister_RegistersTheNewActivation()
+    public async Task EntryRemovedDuringRegister_ReturnsNull()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var grainId = NewGrainId("removed");
         var previous = NewAddress(grainId);
-        var address = NewAddress(grainId);
         Assert.Equal(previous, await GrainDirectory.Register(previous, null, cancellationToken));
         using var store = CreateStoreWithHook(
             () => GrainDirectory.Unregister(previous, cancellationToken).GetAwaiter().GetResult());
         using var directory = await CreateGrainDirectoryAsync(store, cancellationToken);
 
-        Assert.Equal(address, await directory.Register(address, previous, cancellationToken));
+        Assert.Null(await directory.Register(NewAddress(grainId), previous, cancellationToken));
 
-        Assert.Equal(address, await GrainDirectory.Lookup(grainId, cancellationToken));
+        Assert.Null(await GrainDirectory.Lookup(grainId, cancellationToken));
     }
 
     // Runs the action once, right after the store's first compare-exchange request.

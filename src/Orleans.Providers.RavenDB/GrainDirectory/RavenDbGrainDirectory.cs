@@ -21,9 +21,6 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
     /// </remarks>
     public class RavenDbGrainDirectory : IGrainDirectory, ILifecycleParticipant<ISiloLifecycle>, IDisposable
     {
-        // A compare-exchange put with index 0 creates the entry only if the key does not exist.
-        private const long CreateOnlyIndex = 0;
-
         private readonly RavenDbGrainDirectoryOptions _options;
         private readonly ILogger<RavenDbGrainDirectory> _logger;
         private readonly string _keyPrefix;
@@ -69,34 +66,29 @@ namespace Orleans.Providers.RavenDb.GrainDirectory
         /// Registers <paramref name="address"/> if the grain has no entry, or replaces the entry when it is
         /// <paramref name="previousAddress"/> (compared by activation ID). Otherwise leaves the entry unchanged.
         /// </summary>
-        /// <returns>The entry that is registered after the call.</returns>
+        /// <returns>The grain's registered entry, or null if the entry was removed before it could be replaced.</returns>
         public async Task<GrainAddress?> Register(GrainAddress address, GrainAddress? previousAddress, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(address);
 
             var key = GetKey(address.GrainId);
-            var entry = GrainDirectoryEntry.From(address);
-            var previousActivationId = previousAddress?.ActivationId.ToParsableString();
+            var current = await SendAsync(
+                new GetCompareExchangeValueOperation<GrainDirectoryEntry>(key),
+                nameof(Register),
+                address.GrainId,
+                cancellationToken);
 
-            var index = CreateOnlyIndex;
-            while (true)
-            {
-                var result = await SendAsync(
-                    new PutCompareExchangeValueOperation<GrainDirectoryEntry>(key, entry, index),
-                    nameof(Register),
-                    address.GrainId,
-                    cancellationToken);
+            if (current is not null && current.Value.ActivationId != previousAddress?.ActivationId.ToParsableString())
+                return current.Value.ToGrainAddress(address.GrainId);
 
-                if (result.Successful)
-                    return address;
+            // The put succeeds only if the entry still has the index that was read; index 0 means there is no entry.
+            var result = await SendAsync(
+                new PutCompareExchangeValueOperation<GrainDirectoryEntry>(key, GrainDirectoryEntry.From(address), current?.Index ?? 0),
+                nameof(Register),
+                address.GrainId,
+                cancellationToken);
 
-                if (result.Value is not null && result.Value.ActivationId != previousActivationId)
-                    return result.Value.ToGrainAddress(address.GrainId);
-
-                // The entry is the previous activation, or was just removed. A failed put returns the index to continue with
-                // (0 when there is no entry), so no read is needed: a read could be stale on a multi-node database.
-                index = result.Index;
-            }
+            return result.Successful ? address : result.Value?.ToGrainAddress(address.GrainId);
         }
 
         /// <inheritdoc />
